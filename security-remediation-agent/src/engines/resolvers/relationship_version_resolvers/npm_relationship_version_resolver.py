@@ -24,13 +24,13 @@ MAX_PATHS_PER_TARGET = 200
 class NpmRelationshipVersionResolver:
     """Resolve every target path by traversing npm's full dependency tree.
 
-    The resolver leverages ``npm ls <targets> --all
+    The resolver leverages ``npm ls <target> --all
     --package-lock-only --json`` to interpret the lockfile and return a tree
     without installing packages or changing repository files.
 
     ``prefetch`` should receive every target up front; ``resolve`` on an unseen
-    target runs npm once for it. ``prefetch`` raises ``SubprocessError`` or
-    ``OSError`` when npm cannot read the lockfile; nothing is cached in that case.
+    target runs npm once for it. Failed targets remain uncached and can be retried;
+    a single-target lookup raises if npm cannot resolve it.
     """
 
     def __init__(
@@ -72,9 +72,15 @@ class NpmRelationshipVersionResolver:
             directory = Path(tmp)
             (directory / "package.json").write_text(self.package_text, encoding="utf-8")
             (directory / "package-lock.json").write_text(self.lock_text, encoding="utf-8")
-            tree = self._run_npm_ls(directory, valid)
-            matches = self._collect(tree, set(valid))
             for name in valid:
+                try:
+                    tree = self._run_npm_ls(directory, [name])
+                except (subprocess.SubprocessError, OSError) as exc:
+                    logger.error("Cannot resolve npm dependency %s: %s", name, exc)
+                    if len(valid) == 1:
+                        raise
+                    continue
+                matches = self._collect(tree, {name})
                 self._results[name] = self._build_result(name, matches.get(name, []))
 
     def _run_npm_ls(self, directory: Path, names: list[str]) -> dict[str, Any]:
@@ -100,8 +106,14 @@ class NpmRelationshipVersionResolver:
         if not isinstance(tree, dict):
             raise subprocess.SubprocessError("npm ls returned unexpected JSON")
         if tree.get("error"):
-            # An unreadable lockfile must not be cached as "package not present".
-            raise subprocess.SubprocessError(f"npm ls failed: {json.dumps(tree['error'])[:500]}")
+            error = tree["error"]
+            # ELSPROBLEMS can accompany a partial tree; other errors and missing
+            # trees must not be cached as a package being absent.
+            if not (isinstance(error, dict) and error.get("code") == "ELSPROBLEMS"
+                    and isinstance(tree.get("dependencies"), dict) and tree["dependencies"]):
+                raise subprocess.SubprocessError(f"npm ls failed: {json.dumps(error)[:500]}")
+            logger.error("npm ls reported ELSPROBLEMS for %s; using available tree, but paths may be incomplete: %s",
+                         ", ".join(names), error.get("summary", ""))
         if result.returncode != 0:
             logger.warning(
                 "npm ls exited %s (problems: %s): %s",
