@@ -49,10 +49,14 @@ class PackageRecommendationResolver:
         ref: str | None = None,
     ) -> None:
         """Populate direct PR or transitive parent upgrade recommendations."""
-        if not triage.istransitive:
+        direct = not triage.istransitive
+        if direct:
             self._populate_direct_recommendations(triage, pull_requests_by_package)
             await self._populate_registry_recommendation(triage)
-            return
+            if not any(i.package.casefold() != triage.package.casefold()
+                       for occurrence in triage.transitive_dependency_occurrences
+                       for i in occurrence.introducers):
+                return
 
         try:
             Version(triage.vulnerablility_fixed_version)
@@ -62,9 +66,10 @@ class PackageRecommendationResolver:
                 triage.package,
                 triage.vulnerablility_fixed_version,
             )
-            triage.package_upgrade_recommendations = []
-            triage.is_pull_available = False
-            triage.pull_request_metadata = []
+            if not direct:
+                triage.package_upgrade_recommendations = []
+                triage.is_pull_available = False
+                triage.pull_request_metadata = []
             return
 
         if not owner or not repo or not triage.manifest_path:
@@ -90,11 +95,13 @@ class PackageRecommendationResolver:
             )
             return
 
-        recommendations = []
+        recommendations = list(triage.package_upgrade_recommendations) if direct else []
         parents = {}
         paths_by_parent = {}
         for occurrence in triage.transitive_dependency_occurrences:
             for introducer in occurrence.introducers:
+                if direct and introducer.package.casefold() == triage.package.casefold():
+                    continue
                 key = (introducer.package, introducer.version)
                 parents[key] = introducer
                 paths = paths_by_parent.setdefault(key, [])
@@ -116,8 +123,9 @@ class PackageRecommendationResolver:
                 recommendations.append(recommendation)
 
         triage.package_upgrade_recommendations = recommendations
-        triage.is_pull_available = False
-        triage.pull_request_metadata = []
+        if not direct:
+            triage.is_pull_available = False
+            triage.pull_request_metadata = []
 
     async def _populate_registry_recommendation(self, triage: SecurityPackageTriage) -> None:
         """Give a direct package without a bot PR registry-based candidates, like a parent has.

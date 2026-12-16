@@ -8,11 +8,60 @@ function targetCriteria(plans, bundleTargets) {
   const selectedPackages = new Set(plans.map(plan => plan.package.name.toLowerCase()));
   const targets = bundleTargets.filter(target => target.minimum_fixed_version && (target.affected_packages || [])
     .some(name => selectedPackages.has(name.toLowerCase())));
-  let section = '';
+  const grouped = new Map();
   for (const target of targets) {
-    section += `- [ ] Upgrade \`${target.package}\` from \`${target.current_version || 'unknown'}\` to \`${target.minimum_fixed_version}\` [compatible: \`${target.compatible_version || 'unknown'}\`, highest fixed: \`${target.highest_fixed_version || 'unknown'}\`].\n`;
+    const key = JSON.stringify([target.package.toLowerCase(), target.manifest_path || '']);
+    const previous = grouped.get(key);
+    if (!previous) grouped.set(key, { ...target, findings: new Set(target.affected_packages.filter(name => selectedPackages.has(name.toLowerCase()))), required: new Set([target.minimum_fixed_version]) });
+    else {
+      target.affected_packages.filter(name => selectedPackages.has(name.toLowerCase())).forEach(name => previous.findings.add(name));
+      previous.required.add(target.minimum_fixed_version);
+      if (compareVersions(target.minimum_fixed_version, previous.minimum_fixed_version) > 0) Object.assign(previous, target);
+    }
   }
-  return section + (targets.length ? '\n' : '_No upgrade targets identified in this bundle._\n\n');
+  const names = new Map();
+  for (const target of grouped.values()) {
+    const name = target.package.toLowerCase();
+    names.set(name, (names.get(name) || 0) + 1);
+  }
+  let section = '';
+  for (const target of grouped.values()) {
+    const context = names.get(target.package.toLowerCase()) > 1 && target.manifest_path
+      ? ` in \`${target.manifest_path}\`` : '';
+    const findings = [...target.findings].map(name => `\`${name}\``).join(', ');
+    if (target.required.size > 1) {
+      section += `- [ ] Investigate a common upgrade for \`${target.package}\`${context} addressing ${findings}; proposed minimums are ${[...target.required].map(v => `\`${v}\``).join(', ')}. Verify a shared version before upgrading.\n`;
+    } else {
+      section += `- [ ] Upgrade \`${target.package}\`${context} from \`${target.current_version || 'unknown'}\` to \`${target.minimum_fixed_version}\` [compatible: \`${target.compatible_version || 'unknown'}\`, highest fixed: \`${target.highest_fixed_version || 'unknown'}\`]. Addresses: ${findings}.\n`;
+    }
+  }
+  const overrides = new Map();
+  for (const target of bundleTargets) {
+    if (target.minimum_fixed_version) continue;
+    for (const name of target.affected_packages || []) {
+      if (!selectedPackages.has(name.toLowerCase()) || name.toLowerCase() === target.package.toLowerCase()) continue;
+      const key = JSON.stringify([name.toLowerCase(), target.manifest_path || '']);
+      const entry = overrides.get(key) || { name, manifest: target.manifest_path, parents: new Set(), fixes: [] };
+      entry.parents.add(target.package);
+      for (const plan of plans) {
+        if (plan.package.name.toLowerCase() !== name.toLowerCase()
+            || (target.manifest_path && plan.package.manifest_path !== target.manifest_path)) continue;
+        for (const alert of buildAlerts(plan)) {
+          if (/^\d+(?:\.\d+){1,3}$/.test(alert.first_patched || '')) entry.fixes.push(alert.first_patched);
+        }
+      }
+      overrides.set(key, entry);
+    }
+  }
+  for (const entry of overrides.values()) {
+    const parents = [...entry.parents].map(name => `\`${name}\``).join(', ');
+    const context = entry.manifest ? ` in \`${entry.manifest}\`` : '';
+    const fixes = [...new Set(entry.fixes)].sort(compareVersions);
+    section += fixes.length
+      ? `- [ ] Investigate an advisory-backed override for \`${entry.name}\`${context}; reported advisory fixes: ${fixes.map(v => `\`${v}\``).join(', ')}. No parent fix was identified for ${parents}. Check affected ranges, verify dependency resolution, and test the application.\n`
+      : `- [ ] Investigate manual remediation for \`${entry.name}\`${context}; no parent fix was identified for ${parents} and no fixed version was identified for an override.\n`;
+  }
+  return section + (grouped.size || overrides.size ? '\n' : '_No upgrade targets identified in this bundle._\n\n');
 }
 
 // Fallback for plans without upgrade_targets (older orchestrator output).
@@ -52,7 +101,7 @@ function planCriteria(vulnerablePlans) {
 
 function buildAcceptanceCriteriaSection(plans, bundleTargets) {
   const heading = '## Acceptance Criteria\n\n';
-  const fallback = '- [ ] **Fallback remediation:** If parent upgrades cannot resolve a finding, investigate an advisory-backed dependency override using the ecosystem’s supported mechanism.\n\n';
+  const fallback = '**Fallback remediation:** If parent upgrades cannot resolve a finding, investigate an advisory-backed dependency override using the ecosystem’s supported mechanism.\n\n';
   if (Array.isArray(bundleTargets)) return heading + targetCriteria(plans, bundleTargets) + fallback;
 
   const vulnerablePlans = plans.filter(plan => buildAlerts(plan).length > 0);

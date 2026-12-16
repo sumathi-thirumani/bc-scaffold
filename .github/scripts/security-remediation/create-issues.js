@@ -6,6 +6,7 @@
 
 const fs = require('fs');
 const { buildIssueBody, getCategory, getImpact, isTransitivePlan } = require(process.env.ISSUE_TEMPLATE_DIR);
+const { verificationNotes } = require(`${process.env.ISSUE_TEMPLATE_DIR}/../verification-notes`);
 const { owner, repo } = context.repo;
 core.info(`Operating on caller repository: ${owner}/${repo}`);
 
@@ -65,6 +66,27 @@ async function findIssue(title) {
   const q = `repo:${owner}/${repo} is:issue is:open in:title "${title}"`;
   const res = await github.rest.search.issuesAndPullRequests({ q, per_page: 10 });
   return res.data.items.find(i => i.title === title) || null;
+}
+
+async function attachVerificationNotes(issueNumber, group) {
+  const notes = verificationNotes(remediationPlan, group);
+  if (!notes) return;
+  const name = 'Verification notes';
+  const route = '/repos/{owner}/{repo}/issues/{issue_number}/artifacts';
+  const params = { owner, repo, issue_number: issueNumber,
+    headers: { 'X-GitHub-Api-Version': '2026-03-10' } };
+  try {
+    const existing = await github.paginate(`GET ${route}`, { ...params, per_page: 100 });
+    const artifact = existing.find(item => item.name === name && item.type === 'generic');
+    const body = `# Verification notes\n\nWorkflow run: ${RUN_URL}\n\n\`\`\`text\n${notes}\n\`\`\`\n`;
+    if (artifact) {
+      await github.request(`PATCH ${route}/{artifact_number}`, { ...params, artifact_number: artifact.number, body });
+    } else {
+      await github.request(`POST ${route}`, { ...params, type: 'generic', name, body });
+    }
+  } catch (err) {
+    core.warning(`Could not attach verification notes to issue #${issueNumber}: ${err.message}`);
+  }
 }
 
 // ── Grouping ─────────────────────────────────────────────────────────────────
@@ -155,10 +177,12 @@ async function createOrUpdateTrackingIssues() {
         await github.rest.issues.setLabels({ owner, repo, issue_number: existing.number, labels: issueLabels });
         core.info(`Updated tracking issue #${existing.number}: ${title}`);
         createdIssues[issueKey] = { number: existing.number, url: existing.html_url, title };
+        await attachVerificationNotes(existing.number, group);
       } else {
         const issue = await github.rest.issues.create({ owner, repo, title, body, labels: issueLabels });
         core.info(`Created tracking issue #${issue.data.number}: ${title}`);
         createdIssues[issueKey] = { number: issue.data.number, url: issue.data.html_url, title };
+        await attachVerificationNotes(issue.data.number, group);
       }
     } catch (err) {
       core.warning(`Failed to create/update tracking issue for ${title}: ${err.message}`);

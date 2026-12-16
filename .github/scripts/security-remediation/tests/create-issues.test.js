@@ -80,7 +80,7 @@ test('current triage output produces verified parent criteria, unresolved tracki
   assert.doesNotMatch(body, /Investigate remediation for `minimatch`/);
   assert.doesNotMatch(body, /Review and validate an upgrade/);
   assert.equal((body.match(/- \[ \] Upgrade `orval`/g) || []).length, 1);
-  assert.match(body, /Upgrade `orval` from `7\.0\.0` to `7\.2\.0` \[compatible: `7\.2\.0`, highest fixed: `8\.0\.0`\]\.\n/);
+  assert.match(body, /Upgrade `orval` from `7\.0\.0` to `7\.2\.0` \[compatible: `7\.2\.0`, highest fixed: `8\.0\.0`\]\. Addresses: `fast-uri`, `undici`\./);
   const acceptanceCriteria = body.split('## Acceptance Criteria\n')[1].split('\n## ')[0];
   assert.doesNotMatch(acceptanceCriteria, /to resolve/);
   assert.doesNotMatch(body, /to `99\.0\.0`|to `100\.0\.0`/);
