@@ -98,6 +98,8 @@ class PackageRelationshipResolver:
                 continue
             try:
                 prefetch(sorted(names))
+                for project, report in getattr(resolver, "outdated_reports", {}).items():
+                    self.manifest_tool.nuget_outdated_reports[(owner.lower(), repo.lower(), ref, project)] = report
             except (subprocess.SubprocessError, OSError, ValueError) as exc:
                 failed.add(id(resolver))
                 logger.warning(
@@ -187,11 +189,13 @@ class PackageRelationshipResolver:
                     )
                     if text is not None
                 }
-                return await self.resolver_factory.create(
+                resolver = await self.resolver_factory.create(
                     kind,
                     project_files=project_files,
                     support_files=support_files,
                 )
+                resolver.collect_outdated = True
+                return resolver
 
             if kind == "pip":
                 requirements_path = await self._pip_requirements_path(

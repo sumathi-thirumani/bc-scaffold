@@ -68,6 +68,7 @@ class ManifestTool:
         self._locks: dict[tuple, list] = {}
         self._visible: dict[tuple[str, str], bool] = {}
         self._trees: dict[tuple[str, str, str], tuple[str, ...]] = {}
+        self.nuget_outdated_reports: dict[tuple, dict] = {}
         self._warned_no_token = False
         self._offline = False
 
@@ -306,6 +307,7 @@ class ManifestTool:
         self._cache.manifest_cache.clear()
         self._cache.manifest_lock_cache.clear()
         self._trees.clear()
+        self.nuget_outdated_reports.clear()
         self._visible.clear()
 
     def _has_token(self) -> bool:

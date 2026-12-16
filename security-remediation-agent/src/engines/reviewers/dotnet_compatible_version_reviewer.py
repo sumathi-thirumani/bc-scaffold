@@ -1,6 +1,7 @@
 """Review stable same-major NuGet candidates without modifying security fixes."""
 import logging
 
+from packaging.version import InvalidVersion, Version
 from ...models.remediation_plan import RemediationPlan
 from ...tools.ecosystem_manifest_tool import ManifestTool
 from .update_triage import add_update_triage
@@ -14,11 +15,12 @@ NUGET_ECOSYSTEMS = frozenset({"nuget"})
 
 
 class DotNetCompatibleVersionReviewer:
-    """Enrich NuGet recommendations with stable same-major registry candidates.
+    """Enrich NuGet recommendations with stable same-major candidates.
 
-    Core idea: review each project once without replacing security-fix evidence;
-    optionally add non-vulnerable updates. Restore verification happens later."""
+    Reuse the relationship resolver's outdated report when available, otherwise
+    query the registry. Candidate restore verification happens later."""
     def __init__(self, manifest_tool: ManifestTool, resolver=None, additional_updates: bool = False) -> None:
+        self.manifest_tool = manifest_tool
         self.resolver = resolver or DotNetRecommendationResolver(manifest_tool=manifest_tool)
         self.additional_updates = additional_updates
 
@@ -56,10 +58,21 @@ class DotNetCompatibleVersionReviewer:
                     if triage.ecosystem.lower() == "nuget" and triage.manifest_path == manifest_path
                     for recommendation in triage.package_upgrade_recommendations
                 }
-                recommendations = await nuget_resolver.highest_same_major_versions(
-                    owner, repository, project_path, ref=ref,
-                    package_names=None if self.additional_updates else package_names,
-                )
+                reports = getattr(self.manifest_tool, "nuget_outdated_reports", {})
+                report = reports.get((owner.lower(), repository.lower(), ref, project_path))
+                if report is not None:
+                    recommendations = self._outdated_candidates(report)
+                    if not self.additional_updates:
+                        allowed = {name.casefold() for name in package_names}
+                        recommendations = {key: value for key, value in recommendations.items()
+                                           if key.rsplit(":", 1)[0] in allowed}
+                    source = "dotnet outdated"
+                else:
+                    recommendations = await nuget_resolver.highest_same_major_versions(
+                        owner, repository, project_path, ref=ref,
+                        package_names=None if self.additional_updates else package_names,
+                    )
+                    source = "registry fallback"
                 self.populate_compatible_versions(
                     remediation_plan, recommendations, manifest_path,
                 )
@@ -74,7 +87,7 @@ class DotNetCompatibleVersionReviewer:
                                 name, recommendations.get(f"{name}:requested", ""), version,
                             )
                 nuget_notes.append(
-                    f"{manifest_path}: stable same-major candidates retrieved; "
+                    f"{manifest_path}: stable same-major candidates retrieved via {source}; "
                     "not security-verified or restore-tested"
                 )
             except NuGetResolutionError as exc:
@@ -83,6 +96,32 @@ class DotNetCompatibleVersionReviewer:
         for note in nuget_notes:
             logger.info("NuGet reconciliation: %s", note)
         return remediation_plan
+
+    @staticmethod
+    def _outdated_candidates(report: dict) -> dict[str, str]:
+        """Accept only consistent stable same-major candidates across target frameworks."""
+        seen = {}
+        for project in report.get("projects", []):
+            for framework in project.get("frameworks", []):
+                for package in framework.get("topLevelPackages", []):
+                    name = package.get("id", "").casefold()
+                    current, latest = package.get("resolvedVersion"), package.get("latestVersion")
+                    if not name or not current or not latest:
+                        continue
+                    try:
+                        old, new = Version(current), Version(latest)
+                    except (InvalidVersion, TypeError):
+                        continue
+                    if new.is_prerelease or new.is_devrelease or old.major != new.major or new <= old:
+                        continue
+                    seen.setdefault(name, set()).add((current, latest))
+        result = {}
+        for name, versions in seen.items():
+            if len(versions) == 1:
+                current, latest = next(iter(versions))
+                result[f"{name}:requested"] = current
+                result[f"{name}:candidate"] = latest
+        return result
 
     @staticmethod
     def populate_compatible_versions(

@@ -41,6 +41,41 @@ def test_resolution_failure_includes_cli_diagnostics(monkeypatch):
     assert "resolver context" in str(error.value)
 
 
+def test_static_poetry_pyproject_is_pinned_in_temporary_snapshot(monkeypatch, tmp_path):
+    import tomli
+    project = tmp_path / "web"
+    project.mkdir()
+    manifest = project / "pyproject.toml"
+    manifest.write_text('[project]\nname="app"\nversion="1.0.0"\nrequires-python=">=3.10"\n'
+                        'dependencies=["requests>=1,<2", "idna>=3"]\n'
+                        '[tool.poetry]\npackage-mode=false\n', encoding="utf-8")
+    def compile_project(args, cwd):
+        data = tomli.loads((cwd / "pyproject.toml").read_text(encoding="utf-8"))
+        assert data["project"]["dependencies"] == ["requests==2.1.0", "idna>=3"]
+        assert data["project"]["requires-python"] == ">=3.10"
+        assert (cwd / ".remediation-constraints.txt").read_text() == "requests==2.1.0\n"
+        (cwd / ".remediation-resolved.txt").write_text("requests==2.1.0\nidna==3.0\n")
+    monkeypatch.setattr(pip_verification_engine, "run", compile_project)
+    pip_verification_engine.PythonVerificationEngine().run_resolver(
+        tmp_path, Path("web"), {Path("web/pyproject.toml"): {"requests": "2.1.0"}})
+
+
+@pytest.mark.parametrize("extra", [
+    '[tool.poetry.dependencies]\nrequests="^2"\n',
+    '[project.optional-dependencies]\ndev=["pytest"]\n',
+    '[tool.uv.sources]\nrequests={path="../requests"}\n',
+    '[tool.poetry.dependencies]\npython="^3.10"\n',
+])
+def test_pyproject_unsupported_scopes_do_not_report_success(monkeypatch, tmp_path, extra):
+    from src.engines.remediation_verification.verification_engine import UnsupportedVerification
+    manifest = tmp_path / "pyproject.toml"
+    manifest.write_text('[project]\nname="app"\nversion="1"\ndependencies=["requests>=1"]\n' + extra)
+    monkeypatch.setattr(pip_verification_engine, "run", lambda *args: pytest.fail("must not resolve incomplete inputs"))
+    with pytest.raises(UnsupportedVerification):
+        pip_verification_engine.PythonVerificationEngine().run_resolver(
+            tmp_path, Path("."), {Path("pyproject.toml"): {"requests": "2.1.0"}})
+
+
 
 def test_resolver_subprocess_timeout_uses_remaining_manifest_budget(monkeypatch):
     import time

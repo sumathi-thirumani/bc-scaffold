@@ -77,7 +77,7 @@ class UpgradeTargetBuilder:
                         if not by_message or not all(message.startswith(ENVIRONMENT_MESSAGES) for message in by_message):
                             group["real_failure"] = True
                         failures = [f"{versions[0]}: {message}" if len(versions) == 1
-                                    else f"{versions[0]} to {versions[-1]} ({len(versions)} versions): {message}"
+                                    else f"{versions[0]} to {versions[-1]}: {message}"
                                     for message, versions in by_message.items()]
                         for note in failures or ([package.notes] if package.notes else []):
                             if note not in group["notes"]:

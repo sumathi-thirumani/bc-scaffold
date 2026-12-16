@@ -8,6 +8,33 @@ from src.models.security_package_triage import CandidatePackage, PackageUpgradeR
 from src.models.security_remediation_context import SecurityRemediationContext
 
 
+def test_unresolved_parent_keeps_review_suggestion_without_claiming_a_fix():
+    from src.models.security_package_triage import TransistiveOccurances, TransistiveSourcePackage
+    package = SecurityPackageTriage(package="@babel/core", ecosystem="npm", istransitive=True,
+        vulnerablility_version_range="<=7.29.0", vulnerablility_fixed_version="7.29.6",
+        compatible_versions={"@vue/cli-plugin-babel": "5.0.9"},
+        transitive_dependency_occurrences=[TransistiveOccurances(package="@babel/core", version="7.24.9",
+            introducers=[TransistiveSourcePackage(package="@vue/cli-plugin-babel", version="4.5.19")])])
+    [target] = UpgradeTargetBuilder.build([package])
+    assert target["compatible_version"] == "5.0.9"
+    assert target["minimum_fixed_version"] == ""
+    assert target["verified_version"] == ""
+    assert target["verification_status"] == "NOT VERIFIED"
+
+
+def test_latest_registry_release_is_independent_of_fix_and_compatibility():
+    from src.models.security_package_triage import TransistiveOccurances, TransistiveSourcePackage
+    package = SecurityPackageTriage(package="child", ecosystem="npm", istransitive=True,
+        vulnerablility_version_range="<2", vulnerablility_fixed_version="2",
+        manifest_path="web/package-lock.json", latest_versions={"parent": "5.0.9"},
+        transitive_dependency_occurrences=[TransistiveOccurances(package="child", version="1.0.0",
+            introducers=[TransistiveSourcePackage(package="parent", version="4.0.0")])])
+    [target] = UpgradeTargetBuilder.build([package])
+    assert target["latest_available"] == "5.0.9"
+    assert target["minimum_fixed_version"] == ""
+    assert target["verified_version"] == ""
+
+
 def test_planner_consolidates_shared_target_in_bundle():
     packages = [SecurityPackageTriage(
         package=child, ecosystem="npm", istransitive=True,

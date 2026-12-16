@@ -128,6 +128,7 @@ class NuGetRelationshipVersionResolver:
 
     def _restore_projects(self, pending: list[str]) -> None:
         self._deadline = time.monotonic() + self.total_timeout_seconds
+        self.outdated_reports = getattr(self, "outdated_reports", {})
         with tempfile.TemporaryDirectory(prefix="nuget_relationship_") as tmp:
             root = self.repository_root or Path(tmp)
             if self.repository_root is None:
@@ -157,6 +158,23 @@ class NuGetRelationshipVersionResolver:
                 try:
                     assets = self._restore_assets(root, project_path)
                     self._graphs[project_path] = self._load_graphs(assets, project_path)
+                    if not getattr(self, "collect_outdated", False):
+                        continue
+                    try:
+                        major = int(sdk_version.split(".", 1)[0])
+                        if major < 7:
+                            raise ValueError("dotnet JSON output requires SDK 7.0.200 or newer")
+                        command = (["package", "list", "--project", project_path] if major >= 10
+                                   else ["list", project_path, "package"])
+                        command += ["--outdated", "--highest-minor", "--format", "json", "--output-version", "1"]
+                        if major >= 10:
+                            command.append("--no-restore")
+                        report = json.loads(self._run(root, command))
+                        if not isinstance(report, dict) or not isinstance(report.get("projects"), list):
+                            raise ValueError("Unexpected dotnet outdated JSON")
+                        self.outdated_reports[project_path] = report
+                    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                        logger.warning("Cannot list outdated packages for %s: %s", project_path, self._format_command_error(exc))
                 except (OSError, ValueError, subprocess.SubprocessError) as exc:
                     logger.warning(
                         "Cannot restore NuGet project %s: %s",

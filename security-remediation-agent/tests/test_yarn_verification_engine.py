@@ -58,6 +58,31 @@ def test_successful_exit_with_wrong_version_is_not_verified(monkeypatch):
     assert "did not resolve" in rec.qualifying_upgrade_versions[0].verification_message
 
 
+def test_yarn4_verifies_exact_pin_from_updated_lockfile(monkeypatch):
+    calls = []
+    def resolve(args, cwd, env):
+        calls.append((args, env))
+        assert json.loads((cwd / "package.json").read_text())["dependencies"]["@scope/parent"] == "1.1.0"
+        (cwd / "yarn.lock").write_text('__metadata:\n  version: 8\n\n"@scope/parent@npm:1.1.0":\n  version: 1.1.0\n  resolution: "@scope/parent@npm:1.1.0"\n')
+    monkeypatch.setattr(yarn, "run", resolve)
+    original = manifest(packageManager="yarn@4.1.1")
+    original.lock_content = '__metadata:\n  version: 8\n'
+    rec = recommendation()
+    assert VerificationEngineFactory().verify("yarn", original, [rec]) == [["1.1.0"]]
+    assert calls[0][0] == ["corepack", "yarn", "install", "--mode=update-lockfile", "--json"]
+    assert calls[0][1]["YARN_ENABLE_SCRIPTS"] == "false"
+    assert "peer dependency warnings" in original.verification_note
+
+
+def test_yarn4_success_without_matching_lock_pin_is_not_verified(monkeypatch):
+    monkeypatch.setattr(yarn, "run", lambda *args: None)
+    original = manifest(packageManager="yarn@4.1.1")
+    original.lock_content = '__metadata:\n  version: 8\n'
+    rec = recommendation()
+    assert VerificationEngineFactory().verify("yarn", original, [rec]) == [[]]
+    assert not rec.qualifying_upgrade_versions[0].isVerified
+
+
 @pytest.mark.parametrize("changes", [
     {"packageManager": "yarn@4.1.1"}, {"workspaces": ["packages/*"]},
     {"installConfig": {"pnp": True}},

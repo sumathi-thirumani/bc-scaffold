@@ -1,4 +1,6 @@
 """Python (pip/uv) resolution-only verification through `uv pip compile`."""
+import json
+
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
 
@@ -17,6 +19,14 @@ class PythonVerificationEngine(VerificationEngine):
     def normalize_name(name):
         return canonicalize_name(name)
 
+    def verify(self, manifest_file, recommendations, compatible_versions=None):
+        if manifest_file.path.endswith('pyproject.toml'):
+            manifest_file.verification_note = (
+                "Verification uses uv resolution of static project dependencies; poetry.lock is not used. "
+                "Resolution uses the runner's Python and platform and does not verify a Poetry lock."
+            )
+        return super().verify(manifest_file, recommendations, compatible_versions)
+
     def run_resolver(self, snapshot, project, targets):
         """Compile one supported Python manifest with exact constraints and confirm selected versions."""
         import tomli
@@ -25,12 +35,11 @@ class PythonVerificationEngine(VerificationEngine):
         manifest, upgrades = next(iter(targets.items()))
         if manifest.name == "pyproject.toml":
             data = tomli.loads((snapshot / manifest).read_text(encoding="utf-8"))
-            if "poetry" in data.get("tool", {}):
-                raise UnsupportedVerification("Poetry verification requires a native lock engine")
             for parent in [project, *project.parents]:
                 candidate = snapshot / parent / "pyproject.toml"
                 if candidate.exists() and tomli.loads(candidate.read_text(encoding="utf-8")).get("tool", {}).get("uv", {}).get("workspace"):
                     raise UnsupportedVerification("uv workspace verification requires a native workspace lock engine")
+            self._pin_pyproject(snapshot / manifest, data, upgrades)
         if manifest.suffix in {".txt", ".in"}:
             self._pin_requirements(snapshot / manifest, upgrades)
         constraint = snapshot / project / ".remediation-constraints.txt"
@@ -43,6 +52,54 @@ class PythonVerificationEngine(VerificationEngine):
         for name, version in upgrades.items():
             if resolved.get(canonicalize_name(name)) != version:
                 raise ValueError(f"Resolved graph does not contain the requested {name}=={version}")
+
+    @staticmethod
+    def _pin_pyproject(path, data, upgrades):
+        """Write a minimal static PEP 621 manifest for resolution in the snapshot."""
+        project = data.get("project", {})
+        poetry = data.get("tool", {}).get("poetry", {})
+        if not isinstance(project, dict) or "dependencies" not in project or "dependencies" in project.get("dynamic", []):
+            raise UnsupportedVerification("pyproject verification requires static [project] dependencies; legacy Poetry declarations are unsupported")
+        if project.get("optional-dependencies") or data.get("dependency-groups"):
+            raise UnsupportedVerification("pyproject extras and dependency groups require an explicit verification scope")
+        if data.get("tool", {}).get("uv", {}).get("sources"):
+            raise UnsupportedVerification("pyproject uv sources require a richer snapshot")
+        if poetry.get("source") or poetry.get("group") or poetry.get("dev-dependencies") or any(
+            name.lower() != "python" for name in poetry.get("dependencies", {})
+        ):
+            raise UnsupportedVerification("Poetry-specific dependencies, groups or sources require native Poetry verification")
+        python_constraint = poetry.get("dependencies", {}).get("python")
+        if python_constraint and python_constraint != project.get("requires-python"):
+            raise UnsupportedVerification("Poetry-specific Python constraints require native Poetry verification")
+        requirements = project["dependencies"]
+        if not isinstance(requirements, list):
+            raise UnsupportedVerification("Invalid static project dependencies")
+        pins = {canonicalize_name(name): version for name, version in upgrades.items()}
+        found = set()
+        updated = []
+        for raw in requirements:
+            try:
+                requirement = Requirement(raw)
+            except (InvalidRequirement, TypeError) as exc:
+                raise UnsupportedVerification(f"Unsupported project dependency: {raw}") from exc
+            name = canonicalize_name(requirement.name)
+            if requirement.url:
+                raise UnsupportedVerification("Direct URL or path project dependencies require a richer snapshot")
+            if name in pins:
+                extras = "[" + ",".join(sorted(requirement.extras)) + "]" if requirement.extras else ""
+                marker = f"; {requirement.marker}" if requirement.marker else ""
+                raw = f"{requirement.name}{extras}=={pins[name]}{marker}"
+                found.add(name)
+            updated.append(raw)
+        missing = set(pins) - found
+        if missing:
+            raise UnsupportedVerification("Candidate not declared in static project dependencies: " + ", ".join(sorted(missing)))
+        # JSON string escaping is valid TOML basic-string escaping; no original file is modified.
+        lines = ['[project]', 'name = "remediation-verification"', 'version = "0.0.0"']
+        if project.get("requires-python"):
+            lines.append("requires-python = " + json.dumps(project["requires-python"]))
+        lines.append("dependencies = [" + ", ".join(json.dumps(value) for value in updated) + "]")
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     @staticmethod
     def _pin_requirements(source, upgrades):

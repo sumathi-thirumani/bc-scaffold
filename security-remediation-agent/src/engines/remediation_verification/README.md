@@ -52,7 +52,17 @@ npx --yes yarn@<1.x-version> install --ignore-scripts --non-interactive --produc
 
 Candidates are pinned together in the temporary manifest. The engine checks their exact versions in installed `node_modules` package manifests. Installation may download packages, but project and dependency scripts are disabled. Peer warnings do not fail Yarn Classic verification; this limitation is recorded in notes.
 
-Berry, workspaces, Plug'n'Play, local/path dependencies, and projects requiring repository `.yarnrc`, `.yarnrc.yml`, or `.npmrc` configuration are unsupported. Repository configuration is not silently discarded.
+### Yarn 4
+
+Standalone projects with a Berry lockfile and an exact Yarn 4 `packageManager` use Corepack in the temporary snapshot:
+
+```text
+corepack yarn install --mode=update-lockfile --json
+```
+
+The engine sets `YARN_ENABLE_SCRIPTS=false` and `YARN_ENABLE_IMMUTABLE_INSTALLS=false`, then checks the resulting lockfile for exact candidate resolutions. This mode skips linking and build scripts, though Yarn may download package data. Peer warnings do not fail verification. Corepack and the declared Yarn version must be available.
+
+Yarn 2/3, workspaces, local/path dependencies, and projects requiring repository `.yarnrc`, `.yarnrc.yml`, or `.npmrc` configuration are unsupported. Repository configuration is not silently discarded.
 
 ### Python
 
@@ -62,7 +72,7 @@ Compile requirements or supported PEP 621 inputs with exact candidate constraint
 uv pip compile <manifest> --constraint .remediation-constraints.txt --only-binary :all: --output-file .remediation-resolved.txt
 ```
 
-Selected requirement specifiers are replaced; PEP 621 declarations must permit the constraints. The output must contain the requested versions.
+Selected requirement specifiers are replaced in a temporary snapshot, including static PEP 621 `[project].dependencies`. The output must contain the requested versions. Projects with a `[tool.poetry]` section can use this path only when their dependencies are fully represented by supported static PEP 621 declarations; legacy Poetry dependencies, Poetry-specific sources or groups, optional dependencies, and uv sources remain unsupported. This is uv resolution for the runner's Python and platform, not native Poetry lock verification; `poetry.lock` is not used to select versions. Binary-only resolution may fail for source or Git dependencies.
 
 ### NuGet
 
@@ -79,6 +89,6 @@ The staged lockfile is removed before restore. Requested versions must appear in
 ## Limits
 
 - Snapshots contain one manifest and its available lockfile. Workspace siblings, local dependencies, shared build files, and private registry configuration are not staged.
-- Yarn Berry, Yarn workspaces and Plug-and-Play, pnpm-native projects, native Poetry, uv workspaces, and NuGet central versions without inline overrides are unsupported.
+- Yarn 2/3, Yarn workspaces, pnpm-native projects, native Poetry, uv workspaces, and NuGet central versions without inline overrides are unsupported.
 - Each command has up to five minutes within a fifteen-minute manifest verification budget. Timed-out workers cannot publish results.
 - Resolution may access registries. It checks dependency resolution on the runner; application builds, tests, and independent security scans remain separate.
