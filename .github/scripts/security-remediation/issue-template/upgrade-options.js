@@ -9,7 +9,7 @@ const COLUMN_DETAILS = [
   ['Context', 'Dependency manifest or project file to which this upgrade recommendation applies'],
   ['Parent Current', 'Currently declared or resolved version of the upgrade package'],
   ['Parent Minimum Fix', 'Lowest candidate for the upgrade package expected to address the vulnerability'],
-  ['Parent Compatible Version', 'Review suggestion; it may be a major upgrade and is not necessarily a security fix or verified'],
+  ['Parent Update Suggestion', 'Suggested parent version; it may be a major upgrade and is not necessarily a security fix or verified'],
   ['Parent Verified Version', 'Version that passed dependency resolution during verification; blank when not verified'],
   ['Parent Latest Available', 'Newest published stable version when independently available'],
   ['Is Optional Update', 'Yes when this is an optional non-vulnerable update rather than a vulnerability fix; blank otherwise'],
@@ -51,7 +51,7 @@ function buildUpgradeOptionsSection(plans, bundleTargets) {
   return '## Dependency Compatibility Analysis\n\n' +
     'Each row links a vulnerable package to a proposed direct upgrade. Parent version and verification columns describe the upgrade package. ' +
     'Recommendations prioritize the minimum version that resolves the identified vulnerabilities and passes dependency compatibility validation.\n\n' +
-    '| Vulnerable Package | Vulnerable Version | Advisory Fixes | Parent / Upgrade Package | Context | Parent Current | Parent Minimum Fix | Parent Compatible Version | Parent Verified Version | Parent Latest Available | Is Optional Update | Verification Status |\n' +
+    '| Vulnerable Package | Vulnerable Version | Advisory Fixes | Parent / Upgrade Package | Context | Parent Current | Parent Minimum Fix | Parent Update Suggestion | Parent Verified Version | Parent Latest Available | Is Optional Update | Verification Status |\n' +
     '|---|---|---|---|---|---|---|---|---|---|---|---|\n' +
     `${rows.map(({ target, plan }) => row(target, plan)).join('\n')}\n\n` +
     '<details>\n<summary>Column reference</summary>\n\n' +
