@@ -75,17 +75,18 @@ test('current triage output produces verified parent criteria, unresolved tracki
   assert.doesNotMatch(body, /<summary><code>minimatch<\/code>[^\n]*3\.1\.5/);
   assert.doesNotMatch(body, /and run the project tests/);
   assert.match(body, /Upgrade `parent` from `1\.0\.0` to `1\.1\.0` \[compatible: `1\.5\.0`, highest fixed: `3\.0\.0`\]\./);
-  assert.match(body, /Upgrade `minimatch` from `3\.0\.4` to `3\.1\.2` \[compatible: `unknown`, highest fixed: `unknown`\]/);
+  assert.match(body, /Upgrade `minimatch` from `3\.0\.4` to `3\.1\.2` \[highest fixed: `unknown`\]/);
   assert.match(body, /Upgrade `candidate` from `1\.0\.0` to `1\.1\.0` \[compatible: `1\.2\.0`, highest fixed: `2\.0\.0`\]/);
   assert.doesNotMatch(body, /Investigate remediation for `minimatch`/);
   assert.doesNotMatch(body, /Review and validate an upgrade/);
   assert.equal((body.match(/- \[ \] Upgrade `orval`/g) || []).length, 1);
-  assert.match(body, /Upgrade `orval` from `7\.0\.0` to `7\.2\.0` \[compatible: `7\.2\.0`, highest fixed: `8\.0\.0`\]\. Addresses: `fast-uri`, `undici`\./);
+  assert.match(body, /Upgrade `orval` from `7\.0\.0` to `7\.2\.0` \[compatible: `7\.2\.0`, highest fixed: `8\.0\.0`\]\.\n/);
+  assert.match(body, /\n  > ℹ️ \*\*Addresses:\*\* `fast-uri`, `undici`\.\n/);
   const acceptanceCriteria = body.split('## Acceptance Criteria\n')[1].split('\n## ')[0];
   assert.doesNotMatch(acceptanceCriteria, /to resolve/);
   assert.doesNotMatch(body, /to `99\.0\.0`|to `100\.0\.0`/);
   assert.doesNotMatch(body, /9\.0\.0|Stub branch creation failed|Upgrade `child`/);
-  assert.match(body, /\| 0 \| 6 \| 1 \| 0 \|/);
+  assert.doesNotMatch(body, /<summary>Summary<\/summary>/);
   assert.match(body, /\| High \| Transitive \|/);
   assert.equal(output.stats.total_reviewed_prs, 5);
   assert.equal(output.stats.total_vulnerabilities, 3);
@@ -170,7 +171,7 @@ test('tracking issues group by ecosystem and major package or minor-patch, acros
 
   const minor = created.find(i => i.title === '[Security Remediation] [npm] [Minor-Patch]');
   assert.ok(minor);
-  assert.match(minor.body, /<details>\n<summary>Summary<\/summary>\n/);
+  assert.doesNotMatch(minor.body, /<summary>Summary<\/summary>/);
   assert.doesNotMatch(minor.body, /Open security alerts|Open code scanning alerts/);
   assert.match(minor.body, /`postcss`/);
   assert.match(minor.body, /`nanoid`/);
@@ -252,7 +253,7 @@ test('creates one tracking issue per package bundle when bundle metadata is pres
   assert.equal(output.stats.total_issues_created, 2);
 });
 
-test('Summary section is collapsed and preserves severity counts', async () => {
+test('issue omits the severity summary table', async () => {
   const alert = (cvss, ghsaSuffix) => ({
     ghsa_id: `GHSA-${ghsaSuffix}`, cve_id: null, url: `https://github.com/advisories/GHSA-${ghsaSuffix}`,
     summary: 'test vuln', cvss, vulnerable_range: '<1.0.0', first_patched: '1.0.0',
@@ -299,11 +300,7 @@ test('Summary section is collapsed and preserves severity counts', async () => {
   );
 
   const body = created[0].body;
-  assert.match(body, /<details>\n<summary>Summary<\/summary>\n/);
-  assert.doesNotMatch(body, /## Repository Summary|## Summary|<details open/);
-  assert.match(body, /<summary>Summary<\/summary>\n\n\| Critical \| High \| Medium \| Low \|\n[^\n]+\n\| 1 \| 2 \| 1 \| 1 \|\n\n<\/details>/);
-  assert.match(body, /\| Critical \| High \| Medium \| Low \|/);
-  assert.match(body, /\| 1 \| 2 \| 1 \| 1 \|/);
+  assert.doesNotMatch(body, /<summary>Summary<\/summary>|\| Critical \| High \| Medium \| Low \|/);
 });
 
 test('AC labels higher minimum as upgrade candidate and omits matching minimum', async () => {

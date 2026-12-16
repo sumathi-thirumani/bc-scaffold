@@ -8,7 +8,6 @@ const { buildReconciliationNotesSection } = require('./reconciliation-notes');
 const { buildRemediationPRsSection } = require('./remediation-prs');
 const { getCategory, getImpact, isTransitivePlan } = require('./plan-helpers');
 const { buildUpgradeOptionsSection } = require('./upgrade-options');
-const { repositorySummaryMarkdown } = require('./repository-summary');
 
 // run: { id, url } of the workflow run; remediationPlan: parsed orchestrator output.
 function buildIssueBody({
@@ -21,7 +20,6 @@ function buildIssueBody({
   let body = `# [${ecosystem}] [${upgradeGroup}]\n\n`;
   body += `**Base Branch**: \`${baseBranch}\`\n`;
   body += `**Workflow Run**: [#${run.id}](${run.url})\n\n`;
-  body += repositorySummaryMarkdown(group.plans);
   body += buildPackageSummarySection(ecosystem, group.plans);
   body += buildUpgradeOptionsSection(group.plans, sourceBundle?.upgrade_targets);
   body += buildAcceptanceCriteriaSection(group.plans, sourceBundle?.upgrade_targets);

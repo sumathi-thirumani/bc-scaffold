@@ -1,4 +1,5 @@
 import subprocess
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -32,6 +33,21 @@ def _reviewer(text='{"dependencies": {}}'):
 def _ncu(upgrades, declared, returncode=0):
     process = subprocess.CompletedProcess([], returncode, stdout="", stderr="boom")
     return NpmCheckUpdatesResult(process=process, upgrades=upgrades, declared_versions=declared)
+
+
+def test_reviews_parent_without_security_recommendation(monkeypatch):
+    from src.models.security_package_triage import TransistiveOccurances, TransistiveSourcePackage
+    plan, _ = _plan()
+    triage = plan.remediation_plan_bundles[0].packages[0]
+    triage.transitive_dependency_occurrences = [TransistiveOccurances(package="@babel/core", version="7.24.9",
+        introducers=[TransistiveSourcePackage(package="@vue/cli-plugin-babel", version="4.5.19")])]
+    def fake(_text, names):
+        assert names == {"@vue/cli-plugin-babel"}
+        return _ncu({"@vue/cli-plugin-babel": "^5.0.9"}, {"@vue/cli-plugin-babel": "^4.5.19"})
+    monkeypatch.setattr(NpmCompatibleVersionReviewer, "_run_npm_check_updates", staticmethod(fake))
+    asyncio.run(_reviewer().review(plan, {"owner": "o", "repo": "r"}))
+    assert triage.compatible_versions["@vue/cli-plugin-babel"] == "5.0.9"
+    assert triage.package_upgrade_recommendations == []
 
 
 async def _review(monkeypatch, reviewer, plan, outcome):

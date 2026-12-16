@@ -39,7 +39,7 @@ class UpgradeTargetBuilder:
             if not entries:
                 entries = [
                     {"package": parent.package, "current_version": parent.version,
-                     "minimum_fixed_version": "", "compatible_version": "",
+                     "minimum_fixed_version": "", "compatible_version": package.compatible_versions.get(parent.package, ""),
                      "highest_fixed_version": "", "qualifying_versions": []}
                     for occurrence in package.transitive_dependency_occurrences
                     for parent in occurrence.introducers
@@ -95,6 +95,11 @@ class UpgradeTargetBuilder:
             target["verified_version"] = (
                 ", ".join(sorted(group["verified"])) if target["verification_status"] == "SUCCESS" else "")
             target["affected_packages"] = sorted(group["affected_packages"])
+            latest = {package.latest_versions.get(target["package"], "") for package in packages
+                      if package.manifest_path == target["manifest_path"] and package.ecosystem.lower() == key[0]}
+            latest.discard("")
+            if len(latest) == 1:
+                target["latest_available"] = latest.pop()
             current_versions = sorted({entry["current_version"] for entry in entries if entry["current_version"]})
             target["current_version"] = ", ".join(current_versions)
             evidenced = [set(entry["qualifying_versions"]) for entry in entries
@@ -149,6 +154,12 @@ class UpgradeTargetBuilder:
                 preferred = None
             chosen = preferred if preferred in allowed else next(iter(allowed), None)
             target["compatible_version"] = parsed[chosen] if chosen is not None else ""
+            # Keep the npm review suggestion for display even when no security fix
+            # was found. It is not a qualifying or verified remediation candidate.
+            if not target["minimum_fixed_version"]:
+                suggestions = {entry["compatible_version"] for entry in entries if entry["compatible_version"]}
+                if len(suggestions) == 1:
+                    target["compatible_version"] = suggestions.pop()
             if any(v.is_prerelease or v.is_devrelease for v in ordered):
                 target["prerelease_fallback"] = True
             if target["verification_status"] is None and chosen is None:

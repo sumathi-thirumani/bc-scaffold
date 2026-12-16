@@ -78,7 +78,7 @@ async function attachVerificationNotes(issueNumber, group) {
   try {
     const existing = await github.paginate(`GET ${route}`, { ...params, per_page: 100 });
     const artifact = existing.find(item => item.name === name && item.type === 'generic');
-    const body = `# Verification notes\n\nWorkflow run: ${RUN_URL}\n\n\`\`\`text\n${notes}\n\`\`\`\n`;
+    const body = `# Verification notes\n\nWorkflow run: ${RUN_URL}\n\n${notes}\n`;
     if (artifact) {
       await github.request(`PATCH ${route}/{artifact_number}`, { ...params, artifact_number: artifact.number, body });
     } else {

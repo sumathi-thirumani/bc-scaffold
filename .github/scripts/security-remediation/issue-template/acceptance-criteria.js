@@ -3,6 +3,12 @@
 const { buildAlerts } = require('./alerts');
 const { compareVersions } = require('./versions');
 
+function versionDetails(compatible, highest, latest) {
+  const available = typeof compatible === 'string' && compatible.trim() && compatible.trim().toLowerCase() !== 'unknown';
+  const latestAvailable = typeof latest === 'string' && latest.trim() && latest.trim().toLowerCase() !== 'unknown';
+  return `[${available ? `compatible: \`${compatible}\`, ` : ''}highest fixed: \`${highest || 'unknown'}\`${latestAvailable ? `, latest available: \`${latest}\`` : ''}]`;
+}
+
 // Preferred path: the bundle's consolidated upgrade_targets.
 function targetCriteria(plans, bundleTargets) {
   const selectedPackages = new Set(plans.map(plan => plan.package.name.toLowerCase()));
@@ -32,7 +38,8 @@ function targetCriteria(plans, bundleTargets) {
     if (target.required.size > 1) {
       section += `- [ ] Investigate a common upgrade for \`${target.package}\`${context} addressing ${findings}; proposed minimums are ${[...target.required].map(v => `\`${v}\``).join(', ')}. Verify a shared version before upgrading.\n`;
     } else {
-      section += `- [ ] Upgrade \`${target.package}\`${context} from \`${target.current_version || 'unknown'}\` to \`${target.minimum_fixed_version}\` [compatible: \`${target.compatible_version || 'unknown'}\`, highest fixed: \`${target.highest_fixed_version || 'unknown'}\`]. Addresses: ${findings}.\n`;
+      section += `- [ ] Upgrade \`${target.package}\`${context} from \`${target.current_version || 'unknown'}\` to \`${target.minimum_fixed_version}\` ${versionDetails(target.compatible_version, target.highest_fixed_version, target.latest_available)}.\n`;
+      if (findings) section += `\n  > ℹ️ **Addresses:** ${findings}.\n\n`;
     }
   }
   const overrides = new Map();
@@ -74,12 +81,12 @@ function planCriteria(vulnerablePlans) {
         const minimumFixedVersion = recommendation.minimum_patched_version
           || (recommendation.package === plan.package.name ? plan.package.minimum_fixed_version : '');
         if (!minimumFixedVersion) continue;
-        section += `- [ ] Upgrade \`${recommendation.package}\` from \`${recommendation.from_version || plan.package.current_version || 'unknown'}\` to \`${minimumFixedVersion}\` [compatible: \`${(plan.package.compatible_versions || {})[recommendation.package] || 'unknown'}\`, highest fixed: \`${recommendation.highest_stable_version || 'unknown'}\`].\n`;
+        section += `- [ ] Upgrade \`${recommendation.package}\` from \`${recommendation.from_version || plan.package.current_version || 'unknown'}\` to \`${minimumFixedVersion}\` ${versionDetails((plan.package.compatible_versions || {})[recommendation.package], recommendation.highest_stable_version)}.\n`;
       }
       continue;
     }
     if (plan.package.minimum_fixed_version) {
-      section += `- [ ] Upgrade \`${plan.package.name}\` from \`${plan.package.current_version || 'unknown'}\` to \`${plan.package.minimum_fixed_version}\` [compatible: \`unknown\`, highest fixed: \`unknown\`].\n`;
+      section += `- [ ] Upgrade \`${plan.package.name}\` from \`${plan.package.current_version || 'unknown'}\` to \`${plan.package.minimum_fixed_version}\` ${versionDetails(null, null)}.\n`;
       continue;
     }
     if (plan.fix.fix_class === 'NO_FIX_AVAILABLE') continue;

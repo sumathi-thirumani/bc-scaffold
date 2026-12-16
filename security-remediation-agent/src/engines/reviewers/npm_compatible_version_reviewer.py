@@ -75,7 +75,16 @@ class NpmCompatibleVersionReviewer:
         for manifest_path in sorted(npm_manifest_paths):
             entries = self._recommendations_for(remediation_plan, manifest_path)
             recommendations = [recommendation for _, recommendation in entries]
-            if not recommendations:
+            parent_entries = [
+                (triage, parent.package)
+                for bundle in remediation_plan.remediation_plan_bundles
+                for triage in bundle.packages
+                if triage.ecosystem.lower() in NPM_ECOSYSTEMS and triage.manifest_path
+                and self._package_json_path(triage.manifest_path) == manifest_path
+                for occurrence in getattr(triage, "transitive_dependency_occurrences", [])
+                for parent in occurrence.introducers
+            ]
+            if not recommendations and not parent_entries:
                 continue
             try:
                 package_text = await self.manifest_tool.get(
@@ -89,7 +98,7 @@ class NpmCompatibleVersionReviewer:
                 ncu_result = await asyncio.to_thread(
                     NpmCompatibleVersionReviewer._run_npm_check_updates,
                     package_text,
-                    None if self.additional_updates else {r.package for r in recommendations},
+                    None if self.additional_updates else {r.package for r in recommendations} | {name for _, name in parent_entries},
                 )
             except (subprocess.SubprocessError, OSError, RuntimeError, ValueError) as exc:
                 logger.warning("npm-check-updates review failed for %s: %s", manifest_path, exc)
@@ -119,6 +128,10 @@ class NpmCompatibleVersionReviewer:
                     ncu_result.upgrades,
                     ncu_result.declared_versions,
                 )
+                for triage, name in parent_entries:
+                    version = self._single_version(ncu_result.upgrades.get(name.casefold(), ""))
+                    if version and name.casefold() not in NCU_REJECTED_PACKAGES:
+                        triage.compatible_versions[name] = version
                 if self.additional_updates:
                     self._add_update_triages(
                         remediation_plan, manifest_path, recommendations,

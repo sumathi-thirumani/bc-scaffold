@@ -37,7 +37,7 @@ test('a pinned transitive package shows its compatible version as the upgrade ta
   assert.equal(plan.fix.upgrade_version, '13.0.3');
 });
 
-test('verification notes keep error lines and are capped so issues stay under the body limit', () => {
+test('verification notes are omitted from the issue compatibility section', () => {
   const { buildUpgradeOptionsSection } = require('../issue-template/upgrade-options');
   const noisy = ['3.0.0: npm resolution failed (exit 1):', 'npm warn old lockfile', 'npm warn old lockfile   at x (y.js:1:1)',
     'npm error code ERESOLVE', 'npm error peer eslint@"^5" from parser@3.0.0', ...Array(500).fill('npm error filler')].join('\n');
@@ -45,7 +45,8 @@ test('verification notes keep error lines and are capped so issues stay under th
     verification_notes: noisy };
   const section = buildUpgradeOptionsSection([{ package: { name: 'parser' } }], [target]);
   assert.ok(section.length < 3000);
-  assert.ok(section.includes('code ERESOLVE'));
+  assert.ok(!section.includes('code ERESOLVE'));
+  assert.ok(!section.includes('**Verification notes**'));
   assert.ok(!section.includes('old lockfile'));
 });
 

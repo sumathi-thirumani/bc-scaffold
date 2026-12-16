@@ -2,6 +2,15 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { buildAcceptanceCriteriaSection } = require('../issue-template/acceptance-criteria');
 
+test('shows latest available independently of highest qualifying fix when known', () => {
+  const plans = [{ package: { name: 'child' } }];
+  const targets = [{ package: 'parent', minimum_fixed_version: '2.0.0', highest_fixed_version: '2.5.0',
+    latest_available: '3.0.0', affected_packages: ['child'] }];
+  const text = buildAcceptanceCriteriaSection(plans, targets);
+  assert.match(text, /highest fixed: `2\.5\.0`, latest available: `3\.0\.0`/);
+  assert.doesNotMatch(text, /compatible: `unknown`/);
+});
+
 test('deduplicates targets per manifest using the highest required fix', () => {
   const plans = [{ package: { name: 'child' } }];
   const targets = [

@@ -148,6 +148,8 @@ class SecurityPackageTriage:
     package_upgrade_recommendations: list[PackageUpgradeRecommendation] = field(default_factory=list)
     # Reviewed compatible and verified versions, keyed by recommendation package name.
     compatible_versions: dict[str, str] = field(default_factory=dict)
+    # Latest published stable registry releases, independent of remediation status.
+    latest_versions: dict[str, str] = field(default_factory=dict)
     verified_versions: dict[str, str | None] = field(default_factory=dict)
 
     #pulls - remediation & update consolidation

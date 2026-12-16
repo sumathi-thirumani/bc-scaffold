@@ -1,5 +1,6 @@
 """Resolve actionable package upgrade recommendations."""
 
+import asyncio
 import logging
 from collections.abc import Mapping
 from dataclasses import replace
@@ -49,6 +50,7 @@ class PackageRecommendationResolver:
         ref: str | None = None,
     ) -> None:
         """Populate direct PR or transitive parent upgrade recommendations."""
+        await self._populate_latest_versions(triage)
         direct = not triage.istransitive
         if direct:
             self._populate_direct_recommendations(triage, pull_requests_by_package)
@@ -181,7 +183,7 @@ class PackageRecommendationResolver:
     async def _registry_versions(self, ecosystem: str, package: str) -> list[str]:
         factory = self.resolver_factory
         kind = ecosystem.lower()
-        if kind in {"npm", "npm_and_yarn"}:
+        if kind in {"npm", "npm_and_yarn", "yarn"}:
             data = await factory.npm_metadata.get(package)
             return [version for version, manifest in (data.get("versions") or {}).items()
                     if not (isinstance(manifest, dict) and manifest.get("deprecated"))]
@@ -190,6 +192,36 @@ class PackageRecommendationResolver:
         if kind == "nuget":
             return [release.raw for release in await factory.nuget_metadata.get(package)]
         return []
+
+    async def _populate_latest_versions(self, triage: SecurityPackageTriage) -> None:
+        """Record the latest stable registry version independently of fix candidates."""
+        names = {parent.package for occurrence in triage.transitive_dependency_occurrences
+                 for parent in occurrence.introducers if parent.package}
+        if not triage.istransitive:
+            names.add(triage.package)
+
+        async def lookup(name):
+            try:
+                kind = triage.ecosystem.lower()
+                if kind in {"npm", "npm_and_yarn", "yarn"}:
+                    metadata = await self.resolver_factory.npm_metadata.get(name)
+                    versions = list((metadata.get("versions") or {}).keys())
+                else:
+                    versions = await self._registry_versions(kind, name)
+                stable = []
+                for raw in versions:
+                    try:
+                        version = Version(raw)
+                        if not (version.is_prerelease or version.is_devrelease):
+                            stable.append((version, raw))
+                    except InvalidVersion:
+                        continue
+                if stable:
+                    triage.latest_versions[name] = max(stable, key=lambda item: item[0])[1]
+            except Exception as exc:
+                logger.warning("Cannot determine latest registry version for %s: %s", name, exc)
+
+        await asyncio.gather(*(lookup(name) for name in names))
 
     def _populate_direct_recommendations(
         self,
