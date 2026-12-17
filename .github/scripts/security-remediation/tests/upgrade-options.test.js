@@ -20,17 +20,25 @@ test('shows same-major and highest reported fixes for direct Django without clai
   const targets = [{ package: 'Django', current_version: '4.1.13', minimum_fixed_version: '5.2.17', affected_packages: ['Django'] }];
   const section = buildUpgradeOptionsSection(plans, targets);
   assert.match(section, /Fix Candidates/);
-  assert.match(section, /`4\.2\.26` \(current-major fix\)/);
-  assert.match(section, /`5\.2\.17` \(highest fix\)/);
+  assert.match(section, /\| `4\.2\.26`, `5\.2\.17` \|/);
   assert.match(section, /may leave other findings open/);
 });
 
 test('does not display child advisory fixes as parent versions', () => {
   const plans = [{ package: { name: 'child', vulnerabilities: [{ first_patched: '5.2.17' }] } }];
   const section = buildUpgradeOptionsSection(plans, [{ package: 'parent', minimum_fixed_version: '2.0.0', highest_fixed_version: '3.0.0', affected_packages: ['child'] }]);
-  assert.match(section, /`3\.0\.0` \(highest fix\)/);
-  assert.doesNotMatch(section, /`2\.0\.0` \(current-major fix\)/);
-  assert.doesNotMatch(section, /`5\.2\.17` \(highest fix\)/);
+  assert.match(section, /\| `3\.0\.0` \|/);
+  assert.doesNotMatch(section, /\| `2\.0\.0`, `3\.0\.0` \|/);
+});
+
+test('displays prerelease advisory fixes and orders stable releases above prereleases', () => {
+  const plans = [{ package: { name: 'vue', current_version: '2.7.8', vulnerabilities: [
+    { first_patched: '3.0.0-alpha.0' }, { first_patched: '3.0.0' },
+  ] } }];
+  const target = { package: 'vue', current_version: '2.7.8', minimum_fixed_version: '3.0.0', affected_packages: ['vue'] };
+  assert.match(buildUpgradeOptionsSection(plans, [target]), /\| `3\.0\.0` \|/);
+  plans[0].package.vulnerabilities.pop();
+  assert.match(buildUpgradeOptionsSection(plans, [target]), /\| `3\.0\.0-alpha\.0` \|/);
 });
 
 test('only displays a single version for successful verification', () => {

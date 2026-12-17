@@ -31,14 +31,23 @@ function fixCandidates(target, pkg, fixes) {
   let versions = [target.minimum_fixed_version, target.highest_fixed_version];
   // Advisory versions describe the vulnerable package, so they are meaningful
   // as upgrade versions only when the upgrade target is that same package.
+  const isVersion = value => typeof value === 'string' && /^\d+(?:\.\d+){1,3}(?:[-+][0-9A-Za-z.-]+)?$/.test(value);
   if ((target.package || '').toLowerCase() === (pkg.name || '').toLowerCase()) {
-    if (fixes.length) versions = fixes;
+    const advisoryVersions = fixes.filter(isVersion);
+    if (advisoryVersions.length) versions = advisoryVersions;
   }
-  versions = versions.filter(value => typeof value === 'string' && /^\d+(?:\.\d+){1,3}$/.test(value)).sort(compareVersions);
+  versions = versions.filter(isVersion).sort((a, b) => {
+    const [baseA, prereleaseA] = a.split('-');
+    const [baseB, prereleaseB] = b.split('-');
+    const baseOrder = compareVersions(baseA.split('+')[0], baseB.split('+')[0]);
+    if (baseOrder) return baseOrder;
+    if (Boolean(prereleaseA) !== Boolean(prereleaseB)) return prereleaseA ? -1 : 1;
+    return compareVersions(a, b);
+  });
   const sameMajor = current ? versions.filter(value => Number(value.split('.')[0]) === Number(current[1])) : [];
   add(sameMajor.at(-1), 'current-major fix');
   add(versions.at(-1), 'highest fix');
-  return candidates.size ? [...candidates].map(([version, labels]) => `${cell(version)} (${labels.join('; ')})`).join(', ') : '—';
+  return candidates.size ? [...candidates.keys()].map(cell).join(', ') : '—';
 }
 
 function row(target, plan) {

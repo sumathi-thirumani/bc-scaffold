@@ -223,6 +223,16 @@ class PythonCompatibleVersionReviewer:
         for path, entries in sorted(by_manifest.items()):
             try:
                 text = await self.manifest_tool.get(owner, repository, path, ref)
+                # Requirements lockfiles conventionally map to a sibling .in file,
+                # but many projects maintain the .txt file directly.
+                fallback = PurePosixPath(path).with_suffix('.txt').as_posix() if path.endswith('.in') else None
+                source_paths = {PurePosixPath(triage.manifest_path.replace('\\', '/')).as_posix()
+                                for _, triage in entries}
+                if text is None and fallback in source_paths:
+                    text = await self.manifest_tool.get(owner, repository, fallback, ref)
+                    if text is not None:
+                        logger.info('Python review: %s unavailable; using %s', path, fallback)
+                        path = fallback
                 if text is None:
                     raise ValueError(f"Cannot fetch {path}")
                 names = {canonicalize_name(package.package) for package, _ in entries}

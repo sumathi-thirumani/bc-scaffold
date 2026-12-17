@@ -8,6 +8,7 @@ Verification runs after review and grouping. It resolves proposed upgrades toget
 
 - Duplicate recommendations share one package pin drawn from their common qualifying versions. The first common candidate in recommendation order is tried.
 - Failed candidates may retry at a shared reviewed compatible version, alongside accepted upgrades.
+- The reviewer suggestion and latest available version are also tested individually against the accepted baseline upgrades. A successful resolution outside the qualifying security-fix candidates is reported in notes, not as a verified security fix. Alternative versions are not tested together with one another.
 - Successful versions populate `triage.verified_versions` and produce Renovate rules. Failed or unsupported recommendations remain unresolved, with diagnostics in the plan.
 
 ## Verification status
@@ -31,7 +32,7 @@ Unsupported verification is retained as a failed candidate internally with a dia
 Resolve the original manifest first, then pin upgrades using the same peer policy:
 
 ```text
-npm install --package-lock-only --ignore-scripts --no-audit --no-fund --legacy-peer-deps=false
+npm install --package-lock-only --ignore-scripts --no-audit --no-fund --legacy-peer-deps=false --strict-peer-deps
 ```
 
 A root/project `.npmrc` setting of `legacy-peer-deps=true` selects legacy mode, with project settings taking precedence. Otherwise, only a baseline `ERESOLVE` failure triggers a legacy retry:
@@ -40,7 +41,7 @@ A root/project `.npmrc` setting of `legacy-peer-deps=true` selects legacy mode, 
 npm install --package-lock-only --ignore-scripts --no-audit --no-fund --legacy-peer-deps
 ```
 
-A failed baseline stops verification. Legacy mode is disclosed in notes. Success means npm exited successfully; the lockfile graph is not inspected.
+A failed baseline stops verification. Legacy resolution is diagnostic only: it does not produce verified versions or verified Renovate rules because peer requirements are not checked. Strict success means npm exited successfully; the lockfile graph is not inspected, and builds and tests remain separate.
 
 ### Yarn Classic
 
