@@ -41,11 +41,15 @@ def test_baseline_and_pins_share_peer_policy(monkeypatch, configured, strict_fai
     monkeypatch.setattr(npm, 'run', resolve)
     manifest = ManifestFile('web/package.json', '{"dependencies":{"example":"1.0.0"}}', legacy_peer_deps=configured)
     recommendation = rec()
-    assert npm.NpmVerificationEngine().verify(manifest, [recommendation], ['2.0.0']) == [['2.0.0']]
+    results = npm.NpmVerificationEngine().verify(manifest, [recommendation], ['2.0.0'])
+    assert results == ([[]] if configured or strict_fails else [['2.0.0']])
     assert [legacy for legacy, _ in calls] == expected
     assert calls[0][1] == '1.0.0'
     assert calls[-1][1] == '2.0.0'
     assert bool(manifest.verification_note) == (configured or strict_fails)
+    if configured or strict_fails:
+        assert not recommendation.qualifying_upgrade_versions[0].isVerified
+        assert 'peer compatibility was not checked' in recommendation.qualifying_upgrade_versions[0].verification_message
 
 
 def test_failed_baseline_skips_all_candidates(monkeypatch):

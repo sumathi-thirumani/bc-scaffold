@@ -21,6 +21,8 @@ The manual run accepts:
 
 The branch input selects the consuming repository's base branch. The branch or tag after `@` in the job's `uses` line selects the reusable workflow version and must be edited in the file; GitHub Actions does not support expressions in that reference. The example requests permissions needed by the reusable workflow, which must also be allowed by the repository's Actions settings.
 
+The reviewer also discovers non-security updates. Updates in a security group for the same manifest are included and labeled as optional; this does not determine whether a peer dependency requires them.
+
 ### LLM Integration
 
 | Input | Purpose | Default |

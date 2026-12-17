@@ -115,7 +115,7 @@ class RenovateGroupingEngine:
 
         Match actual upgrade targets, including parents of transitive findings.
         Later matching group rules override earlier ones. Conflicting parent
-        groups retain one default finding rather than duplicating advisory counts.
+        groups retain only the corresponding upgrade targets and advisory evidence.
         """
         default_group_name = "default"
 
@@ -165,7 +165,7 @@ class RenovateGroupingEngine:
                            for p in occurrence.introducers]
             if not targets:
                 targets = [(package.package, package.current_version, package.vulnerablility_fixed_version)]
-            target_groups = set()
+            target_groups = {}
             for name, current, target in targets:
                 group = default_group_name
                 for rule in usable_rules:
@@ -180,12 +180,11 @@ class RenovateGroupingEngine:
                         continue
                     if matches:
                         group = rule.get("groupName") or default_group_name
-                target_groups.add(group)
-            matched_group = next(iter(target_groups)) if len(target_groups) == 1 else default_group_name
-            if len(target_groups) > 1:
-                logger.warning("Finding %s has upgrade targets in different Renovate groups %s; retaining default group",
-                               package.package, sorted(target_groups))
-            grouped.setdefault((ecosystem, matched_group), []).append(package)
+                target_groups.setdefault(group, set()).add(name)
+            from .target_partition import partition_finding
+            for matched_group, names in target_groups.items():
+                view = package if len(target_groups) == 1 else partition_finding(package, names)
+                grouped.setdefault((ecosystem, matched_group), []).append(view)
 
         return [
             RemeditionPackageBundle(

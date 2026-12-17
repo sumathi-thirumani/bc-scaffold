@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 
 from packaging.version import InvalidVersion, Version
+from packaging.specifiers import InvalidSpecifier, SpecifierSet
 
 from ..models.gh.pull_request_metadata import PullRequestMetadata
 from ..models.security_package_triage import (
@@ -130,24 +131,11 @@ class PackageRecommendationResolver:
             triage.pull_request_metadata = []
 
     async def _populate_registry_recommendation(self, triage: SecurityPackageTriage) -> None:
-        """Give a direct package without a bot PR registry-based candidates, like a parent has.
-
-        The required fix is the highest patched version within the current major when
-        advisories provide one, so a package on 0.x is not forced to a 1.x-only fix."""
+        """Find direct upgrades outside every reported vulnerable range."""
         try:
             current = Version(triage.current_version)
-            fixed = Version(triage.vulnerablility_fixed_version)
-        except InvalidVersion:
+        except (InvalidVersion, TypeError):
             return
-        same_major = []
-        for alert in triage.vulnerabilities:
-            try:
-                patched = Version(alert.first_patched)
-            except InvalidVersion:
-                continue
-            if patched.major == current.major:
-                same_major.append(patched)
-        required = max(same_major) if same_major else fixed
         try:
             versions = await self._registry_versions(triage.ecosystem, triage.package)
         except Exception as exc:
@@ -156,7 +144,7 @@ class PackageRecommendationResolver:
         candidates = []
         for raw in versions:
             try:
-                if Version(raw) >= required:
+                if Version(raw) > current and self._outside_all_advisories(triage, raw):
                     candidates.append(raw)
             except InvalidVersion:
                 continue
@@ -169,7 +157,8 @@ class PackageRecommendationResolver:
                 replace(
                     recommendation,
                     qualifying_upgrade_versions=[
-                        *(c.version for c in recommendation.qualifying_upgrade_versions), *candidates],
+                        *(c.version for c in recommendation.qualifying_upgrade_versions
+                          if self._outside_all_advisories(triage, c.version)), *candidates],
                     requires_verification=True,
                 )
                 for recommendation in triage.package_upgrade_recommendations
@@ -179,6 +168,32 @@ class PackageRecommendationResolver:
                 package=triage.package, from_version=triage.current_version,
                 qualifying_upgrade_versions=candidates, requires_verification=True, source="registry",
             )]
+
+    @staticmethod
+    def _outside_all_advisories(triage: SecurityPackageTriage, candidate: str) -> bool:
+        """Fail closed when any reported affected range cannot be evaluated."""
+        try:
+            version = Version(candidate)
+            ranges = []
+            for alert in triage.vulnerabilities:
+                value = getattr(alert, "vulnerable_range", "")
+                if value and value.strip():
+                    ranges.append(value.strip())
+                else:
+                    patched = getattr(alert, "first_patched", "")
+                    if not patched or version < Version(patched):
+                        return False
+            if not ranges and not triage.vulnerabilities and triage.vulnerablility_version_range:
+                ranges = [triage.vulnerablility_version_range]
+            if ranges:
+                return all(not SpecifierSet(part.strip()).contains(version, prereleases=True)
+                           for text in ranges for part in text.split("||") if part.strip())
+            if triage.vulnerabilities:
+                return True
+            return version >= Version(triage.vulnerablility_fixed_version)
+        except (InvalidVersion, InvalidSpecifier, TypeError):
+            logger.warning("Cannot evaluate vulnerability ranges for %s candidate %s", triage.package, candidate)
+            return False
 
     async def _registry_versions(self, ecosystem: str, package: str) -> list[str]:
         factory = self.resolver_factory
@@ -355,7 +370,7 @@ class PackageRecommendationResolver:
                     )
                     continue
 
-                if pull_request_version >= fixed_version:
+                if pull_request_version >= fixed_version and self._outside_all_advisories(triage, version_bump.to_version):
                     matching_pull_requests.append(pull_request)
                     break
 

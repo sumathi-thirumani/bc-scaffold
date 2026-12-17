@@ -90,7 +90,6 @@ The CLI also accepts a GitHub repository URL for `--repo`. Logs go to stderr; th
 | `--ecosystems` | `SECURITY_REMEDIATION_ECOSYSTEMS` | All supported ecosystems; accepts comma-separated names or groups such as `python`, `npm`, and `dotnet`. |
 | `--verification-enabled true\|false` | `SECURITY_REMEDIATION_VERIFICATION_ENABLED` | `true`; run dependency resolution verification. |
 | `--llm-enabled true\|false` | `SECURITY_REMEDIATION_LLM_ENABLED` | `false`; when the repository has no Renovate config, group packages with a local Ollama model instead of the ecosystem/upgrade-type default. Falls back to the default if the model fails. |
-| `--additional-updates true\|false` | `SECURITY_REMEDIATION_ADDITIONAL_UPDATES` | `false`; include non-vulnerable updates found during review. |
 | `--artifact-output true\|false` | `SECURITY_REMEDIATION_ARTIFACT_OUTPUT` | `true`; write plan and Renovate files. |
 
 CLI values override environment settings. With artifact output enabled, files are written in the **current working directory**. Run from a directory where generating or replacing `renovate.json5` and `remediation-plan.json` is intended. The Renovate output is generated from the target repository's configuration; it is not a merge with an arbitrary local file of the same name. JSON output on stdout is returned even when file output is disabled.
@@ -109,7 +108,7 @@ The Python CLI writes local artifacts. Publishing configuration, creating tracki
 
 | Project format | Resolution check |
 | --- | --- |
-| npm manifests with available lockfile | Lockfile-only `npm install` in a disposable snapshot, using the selected strict or legacy peer policy |
+| npm manifests with available lockfile | Lockfile-only `npm install` in a disposable snapshot; only strict peer resolution produces verified versions. Legacy mode is diagnostic only |
 | Standalone Yarn Classic projects | Script-free install using the exact declared Yarn 1.x version (1.22.22 by default), followed by installed-version checks |
 | Supported standalone Yarn 4 projects | Corepack lockfile-only resolution using the exact declared Yarn version, followed by lockfile version checks |
 | Python requirements and supported PEP 621 projects | Joint `uv pip compile` resolution with `--only-binary :all:` and exact-version output checks |

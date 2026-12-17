@@ -123,3 +123,15 @@ def test_disjoint_duplicate_candidates_do_not_reach_resolver():
     assert verify(engine, [first, second]) == [[], []]
     assert not engine.calls
     assert all(r.qualifying_upgrade_versions[0].verification_status == 'FAILED' for r in (first, second))
+
+
+def test_compares_suggestion_and_latest_with_baseline_without_claiming_nonfix_is_patched():
+    engine = Resolver(lambda pins: None)
+    rec = recommendation('a', minimum='2.0.0', compatible='3.0.0')
+    manifest = ManifestFile('package.json', '{}', comparison_candidates={'a': ['1.5.0', '3.0.0']})
+    assert engine.verify(manifest, [rec], ['1.5.0']) == [['2.0.0']]
+    assert engine.calls == [{'a': '2.0.0'}, {'a': '1.5.0'}, {'a': '3.0.0'}]
+    assert manifest.comparison_results['a'] == [
+        {'version': '1.5.0', 'status': 'SUCCESS', 'qualifying': False, 'message': ''},
+        {'version': '3.0.0', 'status': 'SUCCESS', 'qualifying': True, 'message': ''},
+    ]

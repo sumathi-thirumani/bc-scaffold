@@ -1,6 +1,8 @@
 // Upgrade options table for packages needing an upgrade, with collapsed column definitions.
 
 
+const { compareVersions } = require('./versions');
+
 const COLUMN_DETAILS = [
   ['Vulnerable Package', 'Package identified by the vulnerability finding'],
   ['Vulnerable Version', 'Resolved versions introduced by this upgrade package in the indicated context'],
@@ -8,7 +10,7 @@ const COLUMN_DETAILS = [
   ['Parent / Upgrade Package', 'Direct dependency to upgrade; the vulnerable package itself for a direct upgrade'],
   ['Context', 'Dependency manifest or project file to which this upgrade recommendation applies'],
   ['Parent Current', 'Currently declared or resolved version of the upgrade package'],
-  ['Parent Minimum Fix', 'Lowest candidate for the upgrade package expected to address the vulnerability'],
+  ['Fix Candidates', 'Up to two identified fixes for the upgrade package: the highest in its current major and the highest overall. Candidates may not fix every finding and are not necessarily verified.'],
   ['Parent Update Suggestion', 'Suggested parent version; it may be a major upgrade and is not necessarily a security fix or verified'],
   ['Parent Verified Version', 'Version that passed dependency resolution during verification; blank when not verified'],
   ['Parent Latest Available', 'Newest published stable version when independently available'],
@@ -17,6 +19,27 @@ const COLUMN_DETAILS = [
 ];
 
 const cell = value => (value ? `\`${value}\`` : '—');
+
+function fixCandidates(target, pkg, fixes) {
+  const candidates = new Map();
+  const add = (version, label) => {
+    if (!version) return;
+    if (!candidates.has(version)) candidates.set(version, []);
+    candidates.get(version).push(label);
+  };
+  const current = String(target.current_version || pkg.current_version || '').match(/^\s*(\d+)\./);
+  let versions = [target.minimum_fixed_version, target.highest_fixed_version];
+  // Advisory versions describe the vulnerable package, so they are meaningful
+  // as upgrade versions only when the upgrade target is that same package.
+  if ((target.package || '').toLowerCase() === (pkg.name || '').toLowerCase()) {
+    if (fixes.length) versions = fixes;
+  }
+  versions = versions.filter(value => typeof value === 'string' && /^\d+(?:\.\d+){1,3}$/.test(value)).sort(compareVersions);
+  const sameMajor = current ? versions.filter(value => Number(value.split('.')[0]) === Number(current[1])) : [];
+  add(sameMajor.at(-1), 'current-major fix');
+  add(versions.at(-1), 'highest fix');
+  return candidates.size ? [...candidates].map(([version, labels]) => `${cell(version)} (${labels.join('; ')})`).join(', ') : '—';
+}
 
 function row(target, plan) {
   const pkg = plan.package;
@@ -27,8 +50,8 @@ function row(target, plan) {
     && (occurrence.introducers || []).some(introducer => (introducer.package || '').toLowerCase() === parent))
     .map(occurrence => occurrence.version).filter(Boolean))];
   if (parent === pkg.name.toLowerCase() && pkg.current_version && !versions.includes(pkg.current_version)) versions.unshift(pkg.current_version);
-  return `| ${cell(pkg.name)} | ${versions.length ? versions.map(cell).join(', ') : '—'} | ${fixes.length ? fixes.map(cell).join(', ') : 'N/A'} | \`${target.package}\`${target.prerelease_fallback ? ' (prerelease fallback)' : ''} | ${cell(target.manifest_path)} | ${cell(target.current_version)} | ${cell(target.minimum_fixed_version)} ` +
-    `| ${cell(target.compatible_version)} | ${cell(target.verified_version)} | ${cell(target.latest_available)} ` +
+  return `| ${cell(pkg.name)} | ${versions.length ? versions.map(cell).join(', ') : '—'} | ${fixes.length ? fixes.map(cell).join(', ') : 'N/A'} | \`${target.package}\`${target.prerelease_fallback ? ' (prerelease fallback)' : ''} | ${cell(target.manifest_path)} | ${cell(target.current_version)} | ${fixCandidates(target, pkg, fixes)} ` +
+    `| ${cell(target.compatible_version)} | ${cell(target.verification_status === 'SUCCESS' && typeof target.verified_version === 'string' && /^\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.-]+)?$/.test(target.verified_version) ? target.verified_version : null)} | ${cell(target.latest_available)} ` +
     `| ${target.is_update ? 'Yes' : ''} | ${target.verification_status || '—'} |`;
 }
 
@@ -50,8 +73,8 @@ function buildUpgradeOptionsSection(plans, bundleTargets) {
 
   return '## Dependency Compatibility Analysis\n\n' +
     'Each row links a vulnerable package to a proposed direct upgrade. Parent version and verification columns describe the upgrade package. ' +
-    'Recommendations prioritize the minimum version that resolves the identified vulnerabilities and passes dependency compatibility validation.\n\n' +
-    '| Vulnerable Package | Vulnerable Version | Advisory Fixes | Parent / Upgrade Package | Context | Parent Current | Parent Minimum Fix | Parent Update Suggestion | Parent Verified Version | Parent Latest Available | Is Optional Update | Verification Status |\n' +
+    'Fix candidates are suggestions; individual advisory fixes may leave other findings open. Verification status describes dependency resolution.\n\n' +
+    '| Vulnerable Package | Vulnerable Version | Advisory Fixes | Parent / Upgrade Package | Context | Parent Current | Fix Candidates | Parent Update Suggestion | Parent Verified Version | Parent Latest Available | Is Optional Update | Verification Status |\n' +
     '|---|---|---|---|---|---|---|---|---|---|---|---|\n' +
     `${rows.map(({ target, plan }) => row(target, plan)).join('\n')}\n\n` +
     '<details>\n<summary>Column reference</summary>\n\n' +

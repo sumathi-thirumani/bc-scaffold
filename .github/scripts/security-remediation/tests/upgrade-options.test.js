@@ -13,6 +13,34 @@ test('shows each vulnerable package with its parent upgrade', () => {
   assert.doesNotMatch(section, /outside/);
 });
 
+test('shows same-major and highest reported fixes for direct Django without claiming full coverage', () => {
+  const plans = [{ package: { name: 'Django', current_version: '4.1.13', vulnerabilities: [
+    { first_patched: '4.2.16' }, { first_patched: '4.2.26' }, { first_patched: '5.2.17' },
+  ] } }];
+  const targets = [{ package: 'Django', current_version: '4.1.13', minimum_fixed_version: '5.2.17', affected_packages: ['Django'] }];
+  const section = buildUpgradeOptionsSection(plans, targets);
+  assert.match(section, /Fix Candidates/);
+  assert.match(section, /`4\.2\.26` \(current-major fix\)/);
+  assert.match(section, /`5\.2\.17` \(highest fix\)/);
+  assert.match(section, /may leave other findings open/);
+});
+
+test('does not display child advisory fixes as parent versions', () => {
+  const plans = [{ package: { name: 'child', vulnerabilities: [{ first_patched: '5.2.17' }] } }];
+  const section = buildUpgradeOptionsSection(plans, [{ package: 'parent', minimum_fixed_version: '2.0.0', highest_fixed_version: '3.0.0', affected_packages: ['child'] }]);
+  assert.match(section, /`3\.0\.0` \(highest fix\)/);
+  assert.doesNotMatch(section, /`2\.0\.0` \(current-major fix\)/);
+  assert.doesNotMatch(section, /`5\.2\.17` \(highest fix\)/);
+});
+
+test('only displays a single version for successful verification', () => {
+  const plans = [{ package: { name: 'child' } }];
+  const target = { package: 'parent', affected_packages: ['child'], verified_version: '2.1.0' };
+  assert.match(buildUpgradeOptionsSection(plans, [{ ...target, verification_status: 'SUCCESS' }]), /\| `2\.1\.0` \|/);
+  assert.doesNotMatch(buildUpgradeOptionsSection(plans, [{ ...target, verification_status: 'FAILED' }]), /`2\.1\.0`/);
+  assert.doesNotMatch(buildUpgradeOptionsSection(plans, [{ ...target, verification_status: 'SUCCESS', verified_version: '2.1.0, 3.0.0' }]), /`2\.1\.0, 3\.0\.0`/);
+});
+
 test('shows only versions introduced by the row parent and manifest', () => {
   const plans = [{ package: { name: 'form-data', manifest_path: 'web/package-lock.json',
     dependency_occurrences: [

@@ -30,14 +30,73 @@ def test_parent_group_respects_conditions_and_later_override():
     assert bundle.packages == [finding]
 
 
-def test_conflicting_parent_groups_do_not_duplicate_findings(caplog):
+def test_parent_updates_go_to_their_own_group():
     finding = _transitive("@fluentui/react-components", "react-scripts")
     bundles = RenovateGroupingEngine.group_packages_by_package_rules([finding], {"packageRules": [
         {"matchPackageNames": ["@fluentui/**"], "groupName": "Fluent UI"},
     ]})
-    assert len(bundles) == 1
-    assert bundles[0].groupName == "default"
-    assert "different Renovate groups" in caplog.text
+    grouped = {bundle.groupName: bundle.packages[0] for bundle in bundles}
+    assert set(grouped) == {"Fluent UI", "default"}
+    assert [r.package for r in grouped["Fluent UI"].package_upgrade_recommendations] == ["@fluentui/react-components"]
+    assert [r.package for r in grouped["default"].package_upgrade_recommendations] == ["react-scripts"]
+    assert grouped["Fluent UI"].vulnerabilities == finding.vulnerabilities
+
+
+def test_axios_is_not_repeated_in_default_when_a_finding_has_two_parent_groups():
+    from src.engines.grouping import UpgradeTargetBuilder
+    finding = _transitive("axios", "@vue/cli-service", "unmatched")
+    direct = _transitive("axios")
+    bundles = RenovateGroupingEngine.group_packages_by_package_rules([finding, direct], {"packageRules": [
+        {"matchPackageNames": ["axios"], "groupName": "Axios"},
+        {"matchPackageNames": ["@vue/cli-service"], "groupName": "Vue CLI"},
+    ]})
+    grouped = {bundle.groupName: bundle for bundle in bundles}
+    assert {r.package for p in grouped["Axios"].packages for r in p.package_upgrade_recommendations} == {"axios"}
+    assert {r.package for p in grouped["Vue CLI"].packages for r in p.package_upgrade_recommendations} == {"@vue/cli-service"}
+    assert {r.package for p in grouped["default"].packages for r in p.package_upgrade_recommendations} == {"unmatched"}
+    assert [target["package"] for target in UpgradeTargetBuilder.build(grouped["Axios"].packages)] == ["axios"]
+    assert [target["package"] for target in UpgradeTargetBuilder.build(grouped["default"].packages)] == ["unmatched"]
+
+
+def test_llm_grouping_separates_parent_upgrades():
+    import asyncio
+    from types import SimpleNamespace
+    from src.engines.grouping.llm_grouping_engine import LlmGroupingEngine
+
+    class Recommender:
+        normalize_package_name = staticmethod(lambda ecosystem, name: name.casefold())
+
+        async def recommend(self, items):
+            return SimpleNamespace(groups=[SimpleNamespace(name="Axios", packages=["axios"])])
+
+    bundles = asyncio.run(LlmGroupingEngine.group_packages([_transitive("axios", "other")], Recommender()))
+    targets = {bundle.groupName: [r.package for p in bundle.packages for r in p.package_upgrade_recommendations]
+               for bundle in bundles}
+    assert targets == {"Axios": ["axios"], "default": ["other"]}
+
+
+def test_optional_updates_only_join_security_group_for_same_manifest():
+    import asyncio
+    from types import SimpleNamespace
+    from src.agents.remediation_planner_agent import RemediationPlannerAgent
+    from src.models.remediation_plan import RemeditionPackageBundle
+
+    def item(name, path, optional=False):
+        return SecurityPackageTriage(package=name, ecosystem="npm", manifest_path=path,
+                                     vulnerablility_version_range="", vulnerablility_fixed_version="",
+                                     is_update=optional)
+    finding = item("vulnerable", "web/package-lock.json")
+    included = item("optional", "web/package-lock.json", True)
+    other_manifest = item("other", "api/package-lock.json", True)
+    isolated = item("isolated", "web/package-lock.json", True)
+    planner = RemediationPlannerAgent()
+    async def grouping(*args, **kwargs):
+        return [RemeditionPackageBundle(ecosystem="npm", groupName="security", severity="high", packages=[finding, included, other_manifest]),
+                RemeditionPackageBundle(ecosystem="npm", groupName="unrelated", severity="high", packages=[isolated])]
+    planner._build_remediation_package_bundles = grouping
+    plan = asyncio.run(planner.plan([], SimpleNamespace()))
+    assert len(plan.remediation_plan_bundles) == 1
+    assert [p.package for p in plan.remediation_plan_bundles[0].packages] == ["vulnerable", "optional"]
 
 
 def test_unresolved_parent_can_match_name_rule_but_not_update_type():

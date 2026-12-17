@@ -45,7 +45,8 @@ async def test_direct_package_without_pr_uses_registry_versions_in_current_major
         async def get(self, package):
             return {"versions": {v: {} for v in ["0.28.1", "0.33.0", "0.34.0", "0.35.0", "1.20.0"]}}
 
-    alerts = [SimpleNamespace(first_patched="0.34.0"), SimpleNamespace(first_patched="1.20.0")]
+    alerts = [SimpleNamespace(first_patched="0.34.0", vulnerable_range="<0.34.0"),
+              SimpleNamespace(first_patched="1.20.0", vulnerable_range=">=1.0.0, <1.20.0")]
     triage = SecurityPackageTriage(
         package="axios", vulnerablility_version_range="<1.20.0", vulnerablility_fixed_version="1.20.0",
         current_version="0.28.1", ecosystem="npm", vulnerabilities=alerts,
@@ -71,7 +72,8 @@ async def test_direct_package_with_pr_is_widened_with_registry_versions():
     triage = SecurityPackageTriage(
         package="axios", vulnerablility_version_range="<1.20.0", vulnerablility_fixed_version="1.20.0",
         current_version="0.28.1", ecosystem="npm",
-        vulnerabilities=[SimpleNamespace(first_patched="0.34.0"), SimpleNamespace(first_patched="1.20.0")],
+        vulnerabilities=[SimpleNamespace(first_patched="0.34.0", vulnerable_range="<0.34.0"),
+                         SimpleNamespace(first_patched="1.20.0", vulnerable_range=">=1.0.0, <1.20.0")],
         package_upgrade_recommendations=[PackageUpgradeRecommendation(
             package="axios", from_version="0.28.1", qualifying_upgrade_versions=["1.20.0"],
             source="dependabot_pr", pr_number=7)],
@@ -82,6 +84,33 @@ async def test_direct_package_with_pr_is_widened_with_registry_versions():
     assert recommendation.pr_number == 7
     assert [c.version for c in recommendation.qualifying_upgrade_versions] == ["0.34.0", "0.35.0", "1.20.0"]
     assert triage.compatible_version("axios") == "0.34.0"
+
+
+def test_direct_django_candidate_must_avoid_all_reported_ranges():
+    class PyPI:
+        async def list_versions_descending(self, name):
+            return ["6.1.4", "5.2.17", "5.2.16", "4.2.26"]
+
+    triage = SecurityPackageTriage(
+        package="Django", ecosystem="pip", current_version="4.1.13",
+        vulnerablility_version_range="<5.2.17 || <4.2.26", vulnerablility_fixed_version="5.2.17",
+        vulnerabilities=[SimpleNamespace(first_patched="5.2.17", vulnerable_range="<5.2.17"),
+                         SimpleNamespace(first_patched="4.2.26", vulnerable_range="<4.2.26")],
+    )
+    resolver = PackageRecommendationResolver(SimpleNamespace(pypi_metadata=PyPI()))
+    asyncio.run(resolver._populate_registry_recommendation(triage))
+    assert [c.version for c in triage.package_upgrade_recommendations[0].qualifying_upgrade_versions] == ["5.2.17", "6.1.4"]
+
+
+def test_candidate_can_be_safe_on_older_backported_release():
+    triage = SecurityPackageTriage(
+        package="example", ecosystem="npm", vulnerablility_version_range="",
+        vulnerablility_fixed_version="3.2.0", vulnerabilities=[
+            SimpleNamespace(vulnerable_range=">=1.0.0, <1.5.0", first_patched="1.5.0"),
+            SimpleNamespace(vulnerable_range=">=3.0.0, <3.2.0", first_patched="3.2.0"),
+        ])
+    assert PackageRecommendationResolver._outside_all_advisories(triage, "1.5.0")
+    assert not PackageRecommendationResolver._outside_all_advisories(triage, "3.1.0")
 
 
 def test_direct_package_also_checks_nested_parent(monkeypatch):

@@ -151,6 +151,7 @@ class SecurityPackageTriage:
     # Latest published stable registry releases, independent of remediation status.
     latest_versions: dict[str, str] = field(default_factory=dict)
     verified_versions: dict[str, str | None] = field(default_factory=dict)
+    verification_comparisons: dict[str, list[dict]] = field(default_factory=dict)
 
     #pulls - remediation & update consolidation
     is_pull_available: bool = False

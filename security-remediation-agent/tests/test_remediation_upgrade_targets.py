@@ -208,7 +208,7 @@ def test_shared_target_respects_every_compatibility_limit(limits, expected):
 
 @pytest.mark.parametrize("count", [1, 2])
 @pytest.mark.parametrize("reviewed,preferred,expected", [
-    (True, "2.0.0", "1.1.0"),
+    (True, "2.0.0", "2.0.0"),
     (True, "invalid", ""),
     (True, "1.0.0", ""),
     (False, "1.1.0", "1.1.0"),
@@ -243,3 +243,37 @@ def test_unreviewed_defaults_do_not_cap_shared_candidates():
         ))
     [target] = UpgradeTargetBuilder.build(packages)
     assert target["compatible_version"] == "1.2.0"
+
+
+def test_reviewer_suggestion_is_shown_below_security_fix():
+    packages = []
+    for child in ("brace-expansion", "flatted"):
+        recommendation = PackageUpgradeRecommendation(
+            package="eslint", from_version="6.8.0", qualifying_upgrade_versions=["10.0.0", "10.15.0"],
+        )
+        recommendation.compatible_review_status = "upgrade_found"
+        packages.append(SecurityPackageTriage(
+            package=child, ecosystem="npm", manifest_path="web/package-lock.json", istransitive=True,
+            vulnerablility_version_range="<2", vulnerablility_fixed_version="2",
+            package_upgrade_recommendations=[recommendation], compatible_versions={"eslint": "8.57.1"},
+        ))
+    [target] = UpgradeTargetBuilder.build(packages)
+    assert target["compatible_version"] == "8.57.1"
+    assert target["minimum_fixed_version"] == "10.0.0"
+    assert not target["verified_version"]
+    assert "8.57.1" in target["verification_notes"]
+    assert "does not establish a security fix" in target["verification_notes"]
+
+
+def test_excluded_reviewer_status_is_in_verification_notes():
+    recommendation = PackageUpgradeRecommendation(
+        package="parent", from_version="1.0.0", qualifying_upgrade_versions=["1.1.0"],
+    )
+    recommendation.compatible_review_status = "excluded"
+    package = SecurityPackageTriage(
+        package="child", ecosystem="npm", manifest_path="package.json", istransitive=True,
+        vulnerablility_version_range="<2", vulnerablility_fixed_version="2",
+        package_upgrade_recommendations=[recommendation],
+    )
+    [target] = UpgradeTargetBuilder.build([package])
+    assert "excluded from the compatibility review" in target["verification_notes"]

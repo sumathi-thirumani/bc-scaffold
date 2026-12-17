@@ -94,6 +94,22 @@ class UpgradeTargetBuilder:
             target["verification_notes"] = "\n".join(group["notes"])
             target["verified_version"] = (
                 ", ".join(sorted(group["verified"])) if target["verification_status"] == "SUCCESS" else "")
+            comparisons = [item for package in packages
+                           if package.manifest_path == target["manifest_path"] and package.ecosystem.lower() == key[0]
+                           for item in package.verification_comparisons.get(target["package"], [])]
+            unique = {(item["version"], item["status"], item.get("qualifying"), item.get("message", ""))
+                      for item in comparisons}
+            confirmed = {version for version, status, qualifying, _ in unique if status == "SUCCESS" and qualifying}
+            confirmed.update(group["verified"])
+            if confirmed:
+                target["verified_version"] = ", ".join(sorted(confirmed, key=Version))
+            for version, status, qualifying, message in sorted(unique):
+                detail = f"{version}: {status} (tested as an alternative with the accepted baseline upgrades)"
+                if qualifying is False:
+                    detail += " (not a qualifying security-fix candidate)"
+                if message:
+                    detail += f": {message}"
+                target["verification_notes"] = "\n".join(filter(None, [target["verification_notes"], detail]))
             target["affected_packages"] = sorted(group["affected_packages"])
             latest = {package.latest_versions.get(target["package"], "") for package in packages
                       if package.manifest_path == target["manifest_path"] and package.ecosystem.lower() == key[0]}
@@ -154,12 +170,38 @@ class UpgradeTargetBuilder:
                 preferred = None
             chosen = preferred if preferred in allowed else next(iter(allowed), None)
             target["compatible_version"] = parsed[chosen] if chosen is not None else ""
+            # The reviewer suggestion is useful even when it is not a qualifying
+            # security fix. Keep it separate from the verified/fixed versions.
+            reviewed = {entry["compatible_version"] for entry in entries
+                        if entry["review_status"] == "upgrade_found"}
+            if len(reviewed) == 1 and all(entry["review_status"] == "upgrade_found" for entry in entries):
+                suggestion = next(iter(reviewed))
+                try:
+                    if current_versions and all(Version(suggestion) > Version(current) for current in current_versions):
+                        target["compatible_version"] = suggestion
+                except (InvalidVersion, TypeError):
+                    pass
             # Keep the npm review suggestion for display even when no security fix
             # was found. It is not a qualifying or verified remediation candidate.
             if not target["minimum_fixed_version"]:
                 suggestions = {entry["compatible_version"] for entry in entries if entry["compatible_version"]}
                 if len(suggestions) == 1:
                     target["compatible_version"] = suggestions.pop()
+            notes = []
+            reasons = {
+                "excluded": "The package was excluded from the compatibility review.",
+                "not_declared": "The package was not declared in the reviewed manifest.",
+                "no_upgrade": "The compatibility review did not identify a newer version.",
+                "review_failed": "The compatibility review failed; see the run logs for details.",
+            }
+            for status in sorted({entry["review_status"] for entry in entries if entry["review_status"] in reasons}):
+                notes.append(reasons[status])
+            for suggestion in sorted({entry["compatible_version"] for entry in entries
+                                      if entry["review_status"] == "upgrade_found" and entry["compatible_version"]}):
+                if suggestion not in common:
+                    notes.append(f"Reviewer suggested {suggestion}, but it was not a common qualifying security-fix candidate. Any resolution-only result does not establish a security fix.")
+            if notes:
+                target["verification_notes"] = "\n".join(filter(None, [target["verification_notes"], *notes]))
             if any(v.is_prerelease or v.is_devrelease for v in ordered):
                 target["prerelease_fallback"] = True
             if target["verification_status"] is None and chosen is None:

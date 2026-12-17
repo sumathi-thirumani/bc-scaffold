@@ -56,6 +56,13 @@ class RemediationPlannerAgent:
         """Group reviewed triage items and retain the run summary; targets are built after verification."""
         logger.info("Planning remediation for %d triage items", len(triage_items))
         bundles = await self._build_remediation_package_bundles(triage_items, repo, ref)
+        # Optional updates supplement an existing security group for the same
+        # manifest; they must not create unrelated update-only issues.
+        for bundle in bundles:
+            manifests = {item.manifest_path for item in bundle.packages if not item.is_update}
+            bundle.packages = [item for item in bundle.packages
+                               if not item.is_update or item.manifest_path in manifests]
+        bundles = [bundle for bundle in bundles if bundle.packages]
         remediation_plan = RemediationPlan(
             remediation_plan_bundles=bundles,
             summary=context,

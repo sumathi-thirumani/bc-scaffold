@@ -53,6 +53,11 @@ class RemediationVerificationAgent:
                 VerificationEngineFactory.mark_failed(recommendations, "Manifest unavailable")
                 results = [[] for _ in recommendations]
             else:
+                for triage, recommendation in entries:
+                    key = recommendation.package.casefold()
+                    values = manifest_file.comparison_candidates.setdefault(key, [])
+                    values.extend([triage.compatible_version(recommendation.package),
+                                   triage.latest_versions.get(recommendation.package, "")])
                 isolated_manifest, isolated_recommendations = deepcopy((manifest_file, recommendations))
                 compatible_versions = [triage.compatible_version(recommendation.package)
                                        for triage, recommendation in entries]
@@ -76,6 +81,9 @@ class RemediationVerificationAgent:
                     triage.notes = f"{triage.notes}\n{manifest_file.verification_note}".strip()
             for (triage, recommendation), versions in zip(entries, results):
                 triage.verified_versions[recommendation.package] = versions[0] if versions else None
+                if manifest_file:
+                    triage.verification_comparisons[recommendation.package] = manifest_file.comparison_results.get(
+                        recommendation.package.casefold(), [])
                 logger.info("Verification %s: %s", recommendation.package,
                             f"resolution_verified={versions}" if versions else "unresolved")
                 if not versions and not (manifest_file and manifest_file.baseline_failed):

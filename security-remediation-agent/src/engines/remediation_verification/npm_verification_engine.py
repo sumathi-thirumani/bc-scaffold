@@ -40,8 +40,23 @@ class NpmVerificationEngine(VerificationEngine):
             raise
         if self._flags == ["--legacy-peer-deps"]:
             manifest_file.verification_note = (
-                f"Verification of {manifest_file.path} used --legacy-peer-deps; peer compatibility was not checked."
+                f"Verification of {manifest_file.path} used --legacy-peer-deps; peer compatibility was not checked. "
+                "Legacy resolution is diagnostic only and does not establish a verified upgrade."
             )
+            for recommendation in recommendations:
+                for candidate in recommendation.qualifying_upgrade_versions:
+                    if candidate.isVerified:
+                        candidate.isVerified = False
+                        candidate.verification_status = "FAILED"
+                        candidate.verification_message = (
+                            "Verification unsupported: npm resolved with --legacy-peer-deps; peer compatibility was not checked."
+                        )
+            for comparisons in manifest_file.comparison_results.values():
+                for comparison in comparisons:
+                    if comparison["status"] == "SUCCESS":
+                        comparison["status"] = "NOT VERIFIED"
+                        comparison["message"] = "npm resolved with --legacy-peer-deps; peer compatibility was not checked."
+            return [[] for _ in recommendations]
         return result
 
     @staticmethod
@@ -52,7 +67,7 @@ class NpmVerificationEngine(VerificationEngine):
         """Resolve the untouched manifest once; fall back to --legacy-peer-deps if strict peers fail."""
         if self._flags is None:
             errors = []
-            policies = (["--legacy-peer-deps"],) if getattr(self, "_legacy_peer_deps", False) else (["--legacy-peer-deps=false"], ["--legacy-peer-deps"])
+            policies = (["--legacy-peer-deps"],) if getattr(self, "_legacy_peer_deps", False) else (["--legacy-peer-deps=false", "--strict-peer-deps"], ["--legacy-peer-deps"])
             for flags in policies:
                 with tempfile.TemporaryDirectory(prefix="npm_baseline_") as tmp:
                     copy = Path(tmp) / "project"

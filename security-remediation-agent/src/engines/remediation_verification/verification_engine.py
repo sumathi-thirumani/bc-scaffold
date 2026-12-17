@@ -7,7 +7,7 @@ import time
 from contextvars import ContextVar
 from abc import ABC, abstractmethod
 from copy import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 logger = logging.getLogger(__name__)
@@ -42,6 +42,8 @@ class ManifestFile:
     verification_note: str | None = None
     baseline_failed: bool = False
     unsupported_reason: str | None = None
+    comparison_candidates: dict[str, list[str]] = field(default_factory=dict)
+    comparison_results: dict[str, list[dict]] = field(default_factory=dict)
 
 
 def run(args, cwd, extra_env=None):
@@ -114,6 +116,7 @@ class VerificationEngine(ABC):
             combined.append(merged)
             members.append(indices)
         results = self._verify_candidates(manifest_file, combined, combined_compatible)
+        self._verify_comparisons(manifest_file, combined, results)
         verified = [[] for _ in recommendations]
         for merged, indices, versions in zip(combined, members, results):
             outcomes = {c.version: c for c in merged.qualifying_upgrade_versions}
@@ -127,6 +130,35 @@ class VerificationEngine(ABC):
                         candidate.verification_status = outcome.verification_status
                         candidate.verification_message = outcome.verification_message
         return verified
+
+    def _verify_comparisons(self, manifest_file, recommendations, results):
+        """Resolve suggested and latest alternatives with the accepted baseline pins."""
+        baseline = {i: versions[0] for i, versions in enumerate(results) if versions}
+        for index, recommendation in enumerate(recommendations):
+            name = self.normalize_name(recommendation.package)
+            candidates = manifest_file.comparison_candidates.get(name, [])
+            for version in dict.fromkeys(candidates):
+                if not version or version in results[index]:
+                    continue
+                pins = dict(baseline)
+                pins[index] = version
+                try:
+                    error = self._error(manifest_file, self._pins(recommendations, pins))
+                except UnsupportedVerification as exc:
+                    manifest_file.comparison_results.setdefault(name, []).append(
+                        {"version": version, "status": "NOT VERIFIED", "message": str(exc)})
+                    continue
+                qualifying = next((c for c in recommendation.qualifying_upgrade_versions
+                                   if c.version == version), None)
+                status = "FAILED" if error else "SUCCESS"
+                manifest_file.comparison_results.setdefault(name, []).append({
+                    "version": version, "status": status, "qualifying": qualifying is not None,
+                    "message": str(error) if error else "",
+                })
+                if qualifying is not None:
+                    qualifying.isVerified = error is None
+                    qualifying.verification_status = status
+                    qualifying.verification_message = str(error) if error else None
 
     def _verify_candidates(self, manifest_file: ManifestFile, recommendations: list,
                            compatible_versions: list) -> list[list[str]]:

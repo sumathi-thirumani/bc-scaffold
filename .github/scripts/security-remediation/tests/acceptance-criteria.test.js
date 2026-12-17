@@ -2,6 +2,15 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { buildAcceptanceCriteriaSection } = require('../issue-template/acceptance-criteria');
 
+test('labels non-security updates without claiming they fix an advisory', () => {
+  const text = buildAcceptanceCriteriaSection([{ package: { name: 'other' } }], [{
+    package: 'other', current_version: '1.0.0', minimum_fixed_version: '1.2.0',
+    is_update: true, affected_packages: ['other'],
+  }]);
+  assert.match(text, /Optional update: `other` from `1\.0\.0` to `1\.2\.0`/);
+  assert.doesNotMatch(text, /highest fixed|Addresses:/);
+});
+
 test('shows latest available independently of highest qualifying fix when known', () => {
   const plans = [{ package: { name: 'child' } }];
   const targets = [{ package: 'parent', minimum_fixed_version: '2.0.0', highest_fixed_version: '2.5.0',
