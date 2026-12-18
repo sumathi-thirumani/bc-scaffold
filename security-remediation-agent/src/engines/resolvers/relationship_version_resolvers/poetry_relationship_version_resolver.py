@@ -1,4 +1,4 @@
-"""Resolve Poetry dependency paths using Poetry with a lockfile fallback.
+"""Resolve Poetry dependency paths from the lockfile, with Poetry as a fallback.
 
 Every locked package lists its own dependencies, so the requirers of a package are
 found by reversing those edges when Poetry is unavailable or its output cannot be
@@ -171,17 +171,17 @@ class PoetryRelationshipVersionResolver:
                 self._results[key] = {"package": target, "occurrences": []}
             else:
                 result = self._build(key)
-                try:
-                    paths = self._poetry_paths(target, key)
-                    if paths is not None:
-                        occurrence = result['occurrences'][0]
-                        occurrence['paths'] = paths
-                        occurrence['introducers'] = list({normalize(path[0]['package']): path[0]
-                                                          for path in paths if len(path) > 1}.values())
-                        occurrence['paths_truncated'] = False
-                        occurrence['resolution_scope'] = 'poetry show --tree --why; locked versions from poetry.lock'
-                except (OSError, ValueError, subprocess.SubprocessError) as exc:
-                    logger.warning('Poetry relationship lookup failed for %s; using lockfile: %s', target, exc)
+                occurrence = result['occurrences'][0]
+                if result['version'] is None or not occurrence['paths']:
+                    try:
+                        version, _ = self._poetry_details(target, key)
+                        if result['version'] is None:
+                            occurrence['version'] = result['version'] = version
+                            for path in occurrence['paths']:
+                                path[-1]['version'] = version
+                            occurrence['resolution_scope'] = 'poetry show version; poetry.lock dependency graph; markers not evaluated'
+                    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                        logger.warning('Poetry fallback lookup failed for %s; retaining lockfile results: %s', target, exc)
                 self._results[key] = result
 
     def _setup_environment(self) -> tuple[Path, str, dict[str, str]]:
@@ -217,43 +217,41 @@ class PoetryRelationshipVersionResolver:
             raise ValueError(self._setup_error) from exc
         return self._environment
 
-    def _poetry_paths(self, target: str, target_key: str) -> list[list[dict[str, Any]]] | None:
+    def _poetry_details(self, target: str, target_key: str) -> tuple[str, set[str]]:
         root, executable, env = self._setup_environment()
         result = subprocess.run(
-            [executable, 'show', target, '--tree', '--why', '--no-ansi', '--no-interaction'],
+            [executable, 'show', target, '--no-ansi', '--no-interaction'],
             cwd=root, capture_output=True, text=True, encoding='utf-8', errors='replace',
             timeout=60, env=env,
         )
         if result.returncode:
             raise ValueError(f'poetry show exited {result.returncode}: {result.stderr.strip()[:500]}')
-        lines = result.stdout.strip().splitlines()
-        if not lines or normalize(lines[0].split()[0]) != target_key:
+        lines = result.stdout.splitlines()
+        fields = {}
+        for line in lines:
+            match = re.match(r'^\s*(name|version)\s*:\s*(\S+)', line, re.IGNORECASE)
+            if match:
+                fields[match.group(1).lower()] = match.group(2)
+        version = fields.get('version')
+        if normalize(fields.get('name', '')) != target_key or not version or version not in self.locked[target_key]:
             raise ValueError('unrecognized poetry show output')
-        stack = [target_key]
-        reverse_paths = [(target_key,)] if target_key in self.direct else []
-        for line in lines[1:]:
-            match = re.match(r'^([│ |]*)(?:├──|└──|\|--|\+--|`--)\s*([A-Za-z0-9][A-Za-z0-9._-]*)\b', line)
-            if not match or len(match.group(1)) % 4:
-                raise ValueError('unrecognized poetry dependency tree')
-            depth = len(match.group(1)) // 4 + 1
-            parent = normalize(match.group(2))
-            if depth > len(stack) or (parent, stack[depth - 1]) not in self._edges:
-                raise ValueError('poetry tree does not match the lockfile')
-            stack = stack[:depth] + [parent]
-            if parent in self.direct:
-                reverse_paths.append(tuple(stack))
-            if len(reverse_paths) > self.max_paths:
-                raise ValueError('poetry tree exceeds path limit')
-        if not reverse_paths:
-            raise ValueError('poetry tree has no direct dependency path')
-        paths = []
-        for reverse_path in reverse_paths:
-            keys = list(reversed(reverse_path))
-            nodes = [self._node(keys[0])]
-            nodes.extend(self._node(child, self._edges.get((parent, child)))
-                         for parent, child in zip(keys, keys[1:], strict=False))
-            paths.append(nodes)
-        return paths
+        parents = set()
+        in_required_by = False
+        for line in lines:
+            if line.strip().lower() == 'required by':
+                in_required_by = True
+            elif in_required_by:
+                match = re.match(r'^\s*-\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s+', line)
+                if match:
+                    parent = normalize(match.group(1))
+                    if (parent, target_key) not in self._edges:
+                        raise ValueError('poetry parent does not match the lockfile')
+                    parents.add(parent)
+                elif line.strip():
+                    raise ValueError('unrecognized poetry required-by output')
+        if not in_required_by and target_key not in self.direct and self._requirers.get(target_key):
+            raise ValueError('poetry output has no required-by section for a transitive package')
+        return version, parents
 
     def _version(self, key: str) -> str | None:
         versions = self.locked.get(key, [])

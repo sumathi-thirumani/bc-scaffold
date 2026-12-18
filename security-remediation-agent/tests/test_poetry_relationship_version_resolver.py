@@ -117,18 +117,39 @@ def test_path_limit_truncates():
     assert len(occurrence["paths"]) == 1
 
 
-def test_poetry_reverse_tree_is_used_when_valid(monkeypatch, tmp_path):
+def test_complete_lockfile_skips_poetry(monkeypatch):
+    def unexpected(*args):
+        raise AssertionError('Poetry must not run when the lockfile has a version and paths')
+    monkeypatch.setattr(PoetryRelationshipVersionResolver, '_poetry_details', unexpected)
+    occurrence = resolver().resolve('urllib3')['occurrences'][0]
+    assert occurrence['version'] == '2.8.0'
+    assert len(occurrence['paths']) == 2
+
+
+@pytest.mark.parametrize('parent_line', [' - botocore requires >=1', ' - botocore >=1'])
+def test_poetry_show_resolves_ambiguous_lockfile_version(monkeypatch, tmp_path, parent_line):
     from types import SimpleNamespace
     monkeypatch.setattr(PoetryRelationshipVersionResolver, '_setup_environment',
                         lambda self: (tmp_path, 'poetry', {}))
     def run(command, **kwargs):
-        assert command[1:5] == ['show', 'urllib3', '--tree', '--why']
-        return SimpleNamespace(returncode=0, stdout='urllib3 2.8.0\n├── botocore >=1\n│   └── boto3 >=1\n└── requests >=1\n', stderr='')
+        assert command[1:] == ['show', 'urllib3', '--no-ansi', '--no-interaction']
+        return SimpleNamespace(returncode=0, stdout=f'name : urllib3\nversion : 2.8.0\n\nrequired by\n{parent_line}\n', stderr='')
     monkeypatch.setattr(module.subprocess, 'run', run)
-    occurrence = resolver().resolve('urllib3')['occurrences'][0]
+    occurrence = PoetryRelationshipVersionResolver(LOCK + '\n[[package]]\nname = "urllib3"\nversion = "1.26.0"\n', PROJECT).resolve('urllib3')['occurrences'][0]
     assert 'poetry show' in occurrence['resolution_scope']
-    assert sorted([node['package'] for node in path] for path in occurrence['paths']) == [
-        ['boto3', 'botocore', 'urllib3'], ['requests', 'urllib3']]
+    assert len(occurrence['paths']) == 2
+    assert occurrence['version'] == '2.8.0'
+
+
+def test_unrecognized_poetry_details_preserve_lockfile_paths(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    monkeypatch.setattr(PoetryRelationshipVersionResolver, '_setup_environment',
+                        lambda self: (tmp_path, 'poetry', {}))
+    monkeypatch.setattr(module.subprocess, 'run', lambda *args, **kwargs:
+                        SimpleNamespace(returncode=0, stdout='docker 7.1.0\n', stderr=''))
+    occurrence = PoetryRelationshipVersionResolver(LOCK + '\n[[package]]\nname = "urllib3"\nversion = "1.26.0"\n', PROJECT).resolve('urllib3')['occurrences'][0]
+    assert 'markers not evaluated' in occurrence['resolution_scope']
+    assert len(occurrence['paths']) == 2
 
 
 def test_poetry_failure_falls_back_to_lockfile(monkeypatch, tmp_path):
@@ -137,7 +158,7 @@ def test_poetry_failure_falls_back_to_lockfile(monkeypatch, tmp_path):
                         lambda self: (tmp_path, 'poetry', {}))
     monkeypatch.setattr(module.subprocess, 'run', lambda *args, **kwargs:
                         SimpleNamespace(returncode=1, stdout='', stderr='Python version incompatible'))
-    occurrence = resolver().resolve('urllib3')['occurrences'][0]
+    occurrence = PoetryRelationshipVersionResolver(LOCK + '\n[[package]]\nname = "urllib3"\nversion = "1.26.0"\n', PROJECT).resolve('urllib3')['occurrences'][0]
     assert 'markers not evaluated' in occurrence['resolution_scope']
     assert len(occurrence['paths']) == 2
 

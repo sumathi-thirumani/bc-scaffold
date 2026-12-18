@@ -5,6 +5,10 @@ const { IMP_LABEL, ACT_LABEL, isTransitivePlan, forEachCategory } = require('./p
 const { prLinks } = require('./remediation-prs');
 const { compareVersions } = require('./versions');
 
+function escapeHtml(value) {
+  return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
 // Display only: associate stable numeric versions with explicit advisory ranges.
 // Unsupported syntax stays unassigned rather than implying a remediation target.
 function affectedBy(version, range) {
@@ -74,7 +78,10 @@ function buildPlanDetailSection(plan) {
   const versionSummary = targets
     ? targets.map(target => `<code>${target.version}</code> -> ${target.fixed ? `<code>${target.fixed}</code>` : 'requires advisory review'}`).join('; ')
     : `<code>${plan.package.current_version_range}</code> -> <code>${fixedVersion}</code>`;
-  let section = `<details>\n<summary><code>${plan.package.name}</code>: ${versionSummary}</summary>\n\n`;
+  const manifest = plan.package.manifest_path;
+  const context = manifest ? ` — <code>${escapeHtml(manifest)}</code>` : '';
+  let section = `<details>\n<summary><code>${plan.package.name}</code>: ${versionSummary}${context}</summary>\n\n`;
+  if (manifest) section += `- **Dependency context**: <code>${escapeHtml(manifest)}</code>\n`;
   section += `- **Remediation Status**: ${planStatus(plan)}\n`;
   if (isTransitivePlan(plan)) section += buildTransitiveDetails(plan);
 
@@ -96,7 +103,7 @@ function buildPlanDetailSection(plan) {
 function buildCategoryDetailSections(ecosystem, categoryMap, groupPlansSet, groupPRs) {
   let body = '';
   forEachCategory(ecosystem, categoryMap, groupPlansSet, (category, plans, impact, action) => {
-    if (!body) body = '## Vulnerability Findings & Dependency Graph\n\n';
+    if (!body) body = '## Vulnerability Findings & Dependency Graph\n\nEntries identify the dependency manifest or lockfile for each finding. The same advisory can appear in multiple contexts.\n\n';
 
     if (action === 'placeholder') {
       const placeholderPRs = groupPRs(category) || [];
@@ -110,4 +117,4 @@ function buildCategoryDetailSections(ecosystem, categoryMap, groupPlansSet, grou
   return body;
 }
 
-module.exports = { buildCategoryDetailSections };
+module.exports = { buildCategoryDetailSections, buildPlanDetailSection };
