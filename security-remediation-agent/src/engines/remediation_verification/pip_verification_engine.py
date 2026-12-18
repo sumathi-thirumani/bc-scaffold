@@ -28,7 +28,7 @@ class PythonVerificationEngine(VerificationEngine):
             raise UnsupportedVerification('Detected project Python must be a numeric major.minor version')
         if self._python_version:
             manifest_file.verification_note = (f'uv verification targets Python {self._python_version} '
-                                               'from the workflow project version detector; '
+                                               'from the workflow python_version input; '
                                                'this may not match the deployed runtime.')
         if manifest_file.path.endswith('pyproject.toml'):
             detail = (

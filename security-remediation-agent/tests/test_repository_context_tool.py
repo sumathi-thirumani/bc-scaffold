@@ -7,7 +7,7 @@ from src.tools import repository_context_tool as tool
 from src.tools.utils.github_api import GitHubApiError
 
 
-def _run(monkeypatch, routes):
+def _run(monkeypatch, routes, ref=None):
     monkeypatch.setenv("GITHUB_TOKEN", "t")
     real = httpx.AsyncClient
 
@@ -18,7 +18,7 @@ def _run(monkeypatch, routes):
 
     monkeypatch.setattr(tool.httpx, "AsyncClient",
                         lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
-    return asyncio.run(tool.get_repository_context("sumathi-thirumani", "unified-scheduling"))
+    return asyncio.run(tool.get_repository_context("sumathi-thirumani", "unified-scheduling", ref))
 
 
 REPO = {"name": "unified-scheduling", "owner": {"login": "sumathi-thirumani"},
@@ -36,6 +36,12 @@ def test_disabled_features_are_false(monkeypatch):
     ctx = _run(monkeypatch, {"": (200, REPO), "vulnerability-alerts": (404, {}),
                              "code-scanning/alerts": (404, {})})
     assert ctx.dependabotEnabled is False and ctx.codeScanningEnabled is False
+
+
+def test_explicit_workflow_branch_overrides_repository_default(monkeypatch):
+    ctx = _run(monkeypatch, {"": (200, REPO), "vulnerability-alerts": (204, None),
+                             "code-scanning/alerts": (200, [])}, ref="feature/security")
+    assert ctx.ref == "feature/security"
 
 
 def test_repository_failure_raises(monkeypatch):

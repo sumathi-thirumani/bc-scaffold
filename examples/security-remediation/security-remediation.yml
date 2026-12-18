@@ -3,13 +3,14 @@ name: Security Remediation
 on:
   workflow_dispatch:
     inputs:
+      # General
       base_branch:
-        description: Base branch to create rollup branches from (empty = repository default)
+        description: Branch
         required: false
         default: ''
         type: string
       ecosystem:
-        description: Ecosystem to process
+        description: Ecosystem
         required: false
         default: All
         type: choice
@@ -18,7 +19,7 @@ on:
           - python
           - npm/yarn/pnpm
       artifact_output:
-        description: Export remediation-plan.json and renovate.json5 as workflow artifacts
+        description: Export remediation artifacts
         required: false
         default: false
         type: boolean
@@ -30,20 +31,37 @@ on:
 
       # LLM Integration
       llm_enabled:
-        description: Enable Ollama integration
+        description: LLM Enabled (Ollama)
         required: false
         default: false
         type: boolean
       llm_grouping_enabled:
-        description: Use Ollama for package grouping when no Renovate configuration exists
+        description: 'LLM: Grouping'
         required: false
         default: true
         type: boolean
       llm_verification_advice_enabled:
-        description: Use Ollama for advice on failed or unverified upgrades
+        description: 'LLM: Verification'
         required: false
         default: true
         type: boolean
+
+      # Runtime versions (optional)
+      python_version:
+        description: Project Python version (for example 3.10)
+        required: false
+        default: ''
+        type: string
+      node_version:
+        description: Project Node.js version (for example 20)
+        required: false
+        default: ''
+        type: string
+      dotnet_version:
+        description: Project .NET SDK version (for example 8.0.404)
+        required: false
+        default: ''
+        type: string
 
 jobs:
   reject-other-branches:
@@ -70,5 +88,8 @@ jobs:
       artifact_output: ${{ inputs.artifact_output }}
       dry_run: ${{ inputs.dry_run }}
       llm_enabled: ${{ inputs.llm_enabled }}
-      llm_grouping_enabled: ${{ inputs.llm_grouping_enabled }}
-      llm_verification_advice_enabled: ${{ inputs.llm_verification_advice_enabled }}
+      llm_grouping_enabled: ${{ inputs.llm_enabled && inputs.llm_grouping_enabled }}
+      llm_verification_advice_enabled: ${{ inputs.llm_enabled && inputs.llm_verification_advice_enabled }}
+      python_version: ${{ inputs.python_version }}
+      node_version: ${{ inputs.node_version }}
+      dotnet_version: ${{ inputs.dotnet_version }}

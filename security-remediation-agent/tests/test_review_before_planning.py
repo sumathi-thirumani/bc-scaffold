@@ -17,6 +17,7 @@ def test_review_precedes_planning_and_preserves_added_updates():
     orchestrator = object.__new__(SecurityOrchestrator)
     orchestrator.recommendation_resolver_factory = None
     orchestrator.verification_enabled = True
+    orchestrator.compatibility_advisor = None
     orchestrator._collect = AsyncMock(return_value=SecurityFindings([object()], []))
     orchestrator._collect_artifacts = AsyncMock(return_value=NS(ref='feature'))
     orchestrator._triage = AsyncMock(return_value=[original])
