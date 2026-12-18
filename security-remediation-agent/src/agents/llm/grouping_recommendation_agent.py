@@ -7,7 +7,6 @@ import re
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
-from tenacity import retry, retry_if_exception_type, stop_after_attempt
 from .ollama.ollama_client import OllamaClient
 from .ollama.ollama_context_config import OllamaContextConfig
 
@@ -15,18 +14,11 @@ from ...models.security_package_triage import SecurityPackageTriage
 
 logger = logging.getLogger(__name__)
 
+MAX_GROUPING_ATTEMPTS = 3
+
 
 class GroupingValidationError(ValueError):
-    """The model response cannot be accepted as a complete grouping."""
-
-
-def _prepare_grouping_retry(state):
-    error = state.outcome.exception()
-    logger.warning("Ollama grouping validation failed (attempt %d/2): %s",
-                   state.attempt_number, error)
-    state.kwargs["feedback"] = (
-        f"Previous output was invalid: {error}. Return all supplied packages only."
-    )
+    """The model response cannot be accepted as a valid grouping."""
 
 
 class RecommendedGroup(BaseModel):
@@ -94,18 +86,39 @@ class GroupingRecommendationAgent:
             by_ecosystem.setdefault(target["ecosystem"], []).append(target["package"])
         groups = []
         for ecosystem, names in by_ecosystem.items():
-            result = await self._recommend_ecosystem(ecosystem, names, feedback="")
+            result = await self._recommend_ecosystem(ecosystem, names)
             groups.extend(result.groups)
         return GroupingRecommendations(groups=groups)
 
-    @retry(
-        stop=stop_after_attempt(2),
-        retry=retry_if_exception_type(GroupingValidationError),
-        before_sleep=_prepare_grouping_retry,
-        reraise=True,
-    )
-    async def _recommend_ecosystem(self, ecosystem: str, names: list[str],
-                                   feedback: str) -> GroupingRecommendations:
+    async def _recommend_ecosystem(self, ecosystem: str, names: list[str], attempt: int = 1,
+                                   feedback: str = "") -> GroupingRecommendations:
+        """Keep accepted groups and recursively re-ask only for omitted targets; fail if any remain."""
+        try:
+            groups = await self._request_groups(ecosystem, names, feedback)
+        except GroupingValidationError as exc:
+            logger.warning("Ollama grouping validation failed (attempt %d/%d): %s",
+                           attempt, MAX_GROUPING_ATTEMPTS, exc)
+            if attempt >= MAX_GROUPING_ATTEMPTS:
+                raise
+            return await self._recommend_ecosystem(
+                ecosystem, names, attempt + 1,
+                f"Previous output was invalid: {exc}. Use only the supplied package names.")
+        assigned = {name for group in groups for name in group.packages}
+        remaining = [name for name in names if name not in assigned]
+        if not remaining:
+            return GroupingRecommendations(groups=groups)
+        logger.warning("Ollama omitted %d upgrade target(s) (attempt %d/%d): %s",
+                       len(remaining), attempt, MAX_GROUPING_ATTEMPTS, sorted(remaining))
+        if attempt >= MAX_GROUPING_ATTEMPTS:
+            raise GroupingValidationError(f"Ollama omitted upgrade targets: {sorted(remaining)}")
+        rest = await self._recommend_ecosystem(
+            ecosystem, remaining, attempt + 1,
+            "Previous output omitted packages. Group every supplied package.")
+        return GroupingRecommendations(groups=[*groups, *rest.groups])
+
+    async def _request_groups(self, ecosystem: str, names: list[str],
+                              feedback: str) -> list[RecommendedGroup]:
+        """Ask Ollama to group names; return validated groups, which may cover only some of them."""
         payload = json.dumps({"ecosystem": ecosystem, "packages": names}, separators=(",", ":"))
         schema = GroupingRecommendations.model_json_schema()
         schema["$defs"]["RecommendedGroup"]["properties"]["packages"]["items"]["enum"] = names
@@ -127,7 +140,6 @@ class GroupingRecommendationAgent:
         except (ValueError, KeyError, TypeError) as exc:
             raise GroupingValidationError("Ollama returned invalid grouping recommendations") from exc
         canonical = {self.normalize_package_name(ecosystem, name): name for name in names}
-        allowed = set(names)
         seen = set()
         normalized = []
         for group in result.groups:
@@ -144,9 +156,6 @@ class GroupingRecommendationAgent:
                 retained.append(name)
             if retained:
                 normalized.append(RecommendedGroup(name=group.name, packages=retained))
-        if allowed - seen:
-            raise GroupingValidationError(f"Ollama omitted upgrade targets: {sorted(allowed - seen)}")
-        result = GroupingRecommendations(groups=normalized)
-        logger.info("Ollama grouping completed (%s), elapsed=%.1fs",
-                    ecosystem, time.monotonic() - started)
-        return result
+        logger.info("Ollama grouping response (%s): %d/%d targets grouped, elapsed=%.1fs",
+                    ecosystem, len(seen), len(names), time.monotonic() - started)
+        return normalized
