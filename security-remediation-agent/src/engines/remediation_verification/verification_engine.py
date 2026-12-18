@@ -81,7 +81,7 @@ class VerificationEngine(ABC):
         """Resolve with exact pins (manifest -> package -> version) inside root, or raise."""
 
     def verify(self, manifest_file: ManifestFile, recommendations: list,
-               compatible_versions: list | None = None) -> list[list[str]]:
+               compatible_versions: list | None = None, runner_context=None) -> list[list[str]]:
         """Resolve one common candidate per package and share only actual results.
 
         Multiple advisories may recommend the same parent. A chosen version must

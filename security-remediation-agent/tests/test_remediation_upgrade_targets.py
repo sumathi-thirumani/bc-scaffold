@@ -8,6 +8,17 @@ from src.models.security_package_triage import CandidatePackage, PackageUpgradeR
 from src.models.security_remediation_context import SecurityRemediationContext
 
 
+def test_legacy_peer_policy_is_recorded_in_target_notes():
+    note = ('Verification of web/package.json used --legacy-peer-deps; '
+            'peer compatibility was not checked. Successful verification establishes dependency resolution only.')
+    package = SecurityPackageTriage(package='parent', ecosystem='npm', manifest_path='web/package.json',
+        vulnerablility_version_range='<2', vulnerablility_fixed_version='2', notes=note,
+        package_upgrade_recommendations=[PackageUpgradeRecommendation(package='parent', from_version='1.0.0',
+            qualifying_upgrade_versions=['2.0.0'])])
+    [target] = UpgradeTargetBuilder.build([package])
+    assert note in target['verification_notes']
+
+
 def test_unresolved_parent_keeps_review_suggestion_without_claiming_a_fix():
     from src.models.security_package_triage import TransistiveOccurances, TransistiveSourcePackage
     package = SecurityPackageTriage(package="@babel/core", ecosystem="npm", istransitive=True,

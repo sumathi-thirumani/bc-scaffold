@@ -32,9 +32,11 @@ class SecurityOrchestrator:
         verificationAgent=None,
         ecosystems=None,
         verification_enabled: bool = True,
-        additional_updates: bool = False,
+        additional_updates: bool = True,
         artifact_output: bool = True,
         groupingRecommendationAgent=None,
+        compatibilityAdvisorAgent=None,
+        advice_statuses=frozenset({"FAILED", "NOT VERIFIED"}),
     ) -> None:
         self.ecosystems = frozenset(e.lower() for e in ecosystems) if ecosystems else None
         self.verification_enabled = verification_enabled
@@ -42,6 +44,8 @@ class SecurityOrchestrator:
         self.triager = vulnerabilityTriageAgent
         self.remediation_planner = remediationPlanningAgent
         self.grouping_recommender = groupingRecommendationAgent
+        self.compatibility_advisor = compatibilityAdvisorAgent
+        self.advice_statuses = frozenset(advice_statuses)
         
         # Share one ManifestTool per run: prefer the triager's so the collector's
         # prefetch warms the cache the resolvers read from.
@@ -78,7 +82,7 @@ class SecurityOrchestrator:
     async def run(self, repo: dict[str, str] | RepositoryContext) -> RemediationPlan:
         """Execute the ordered pipeline and return the same final plan that is reported."""
         if isinstance(repo, RepositoryContext):
-            repo = {"owner": repo.owner, "name": repo.repo, "ref": repo.ref}
+            repo = {"owner": repo.owner, "name": repo.repo, "ref": repo.ref, "runner_context": repo.runner_context}
         if self.recommendation_resolver_factory is not None:
             self.recommendation_resolver_factory.begin_run()
         logger.info("Orchestration started for %s", repo) 
@@ -88,7 +92,8 @@ class SecurityOrchestrator:
                     total_code_scanning_alerts=0,
                     total_reviewed_prs=0, 
                     total_ignored_prs=0,
-                    total_remediation_prs=0
+                    total_remediation_prs=0,
+                    runner_context=repo.get('runner_context', []),
                 )
         findings = await self._collect(repo, remediation_context)
 
@@ -113,6 +118,9 @@ class SecurityOrchestrator:
         else:
             logger.info("Remediation verification disabled by configuration")
         self.remediation_planner.populate_upgrade_targets(remediation_plan)
+        if self.compatibility_advisor is not None:
+            await self.compatibility_advisor.advise(
+                remediation_plan, repo, ref=artifacts.ref, statuses=self.advice_statuses)
         await self._report(remediation_plan, repo, artifacts.ref)
         for bundle in remediation_plan.remediation_plan_bundles:
             logger.info("Remediation bundle: %s--%s", bundle.ecosystem, bundle.groupName)

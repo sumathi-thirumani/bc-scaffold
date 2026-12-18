@@ -19,6 +19,22 @@ class SecurityRemediationContext:
     total_ignored_prs: int = 0
     total_remediation_prs: int = 0
     vulnerabilities_summary: VulnerabilitySummary = field(default_factory=VulnerabilitySummary)
+    runner_context: list["WorkflowRunnerContext"] = field(default_factory=list)
+
+@dataclass
+class WorkflowRunnerContext:
+    ecosystem: str = ""
+    version_detected: str = ""
+    version_locked: str = ""
+
+
+def runner_context_from_environment(env):
+    """Record project engine declarations; they are not necessarily runner versions."""
+    fields = (('python', 'SECURITY_REMEDIATION_PROJECT_PYTHON'),
+              ('npm', 'SECURITY_REMEDIATION_PROJECT_NODE'),
+              ('dotnet', 'SECURITY_REMEDIATION_PROJECT_DOTNET'))
+    return [WorkflowRunnerContext(ecosystem=ecosystem, version_detected=env.get(key, '').strip())
+            for ecosystem, key in fields if env.get(key, '').strip()]
 
 @dataclass
 class RepositoryContext:
@@ -35,3 +51,4 @@ class RepositoryContext:
     codeScanningEnabled: bool = False
     renovateIntegrationEnabled: bool = False
     security_remediation_context: SecurityRemediationContext = field(default_factory=SecurityRemediationContext)
+    runner_context: list[WorkflowRunnerContext] = field(default_factory=list)

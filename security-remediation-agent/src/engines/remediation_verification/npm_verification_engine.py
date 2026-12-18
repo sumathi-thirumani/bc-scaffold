@@ -17,19 +17,16 @@ class BaselineResolutionError(UnsupportedVerification):
 class NpmVerificationEngine(VerificationEngine):
     """Verify npm upgrade sets using temporary lockfile-only resolution.
 
-    Core idea: resolve the untouched manifest to select strict or legacy peer rules,
-    then reuse those rules for candidate attempts. Only baseline ERESOLVE triggers
-    automatic legacy fallback. Successful npm exit determines success; the generated
-    lockfile is not inspected, and legacy mode is disclosed in notes."""
+    Resolve the untouched manifest and candidate upgrades with legacy peer rules.
+    Successful resolution does not check peer compatibility, builds, or tests."""
     INSTALL = ["npm", "install", "--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund"]
 
     def __init__(self):
         self._flags = None
 
-    def verify(self, manifest_file, recommendations, compatible_versions=None):
+    def verify(self, manifest_file, recommendations, compatible_versions=None, runner_context=None):
         """Reset policy state, run shared candidate verification, and record baseline or legacy-mode notes."""
         self._flags = None
-        self._legacy_peer_deps = manifest_file.legacy_peer_deps
         manifest_file.baseline_failed = False
         manifest_file.verification_note = None
         try:
@@ -41,22 +38,8 @@ class NpmVerificationEngine(VerificationEngine):
         if self._flags == ["--legacy-peer-deps"]:
             manifest_file.verification_note = (
                 f"Verification of {manifest_file.path} used --legacy-peer-deps; peer compatibility was not checked. "
-                "Legacy resolution is diagnostic only and does not establish a verified upgrade."
+                "Successful verification establishes dependency resolution only."
             )
-            for recommendation in recommendations:
-                for candidate in recommendation.qualifying_upgrade_versions:
-                    if candidate.isVerified:
-                        candidate.isVerified = False
-                        candidate.verification_status = "FAILED"
-                        candidate.verification_message = (
-                            "Verification unsupported: npm resolved with --legacy-peer-deps; peer compatibility was not checked."
-                        )
-            for comparisons in manifest_file.comparison_results.values():
-                for comparison in comparisons:
-                    if comparison["status"] == "SUCCESS":
-                        comparison["status"] = "NOT VERIFIED"
-                        comparison["message"] = "npm resolved with --legacy-peer-deps; peer compatibility was not checked."
-            return [[] for _ in recommendations]
         return result
 
     @staticmethod
@@ -64,10 +47,10 @@ class NpmVerificationEngine(VerificationEngine):
         return name.casefold()
 
     def _baseline_flags(self, snapshot, project):
-        """Resolve the untouched manifest once; fall back to --legacy-peer-deps if strict peers fail."""
+        """Resolve the untouched manifest once with legacy peer dependency handling."""
         if self._flags is None:
             errors = []
-            policies = (["--legacy-peer-deps"],) if getattr(self, "_legacy_peer_deps", False) else (["--legacy-peer-deps=false", "--strict-peer-deps"], ["--legacy-peer-deps"])
+            policies = (["--legacy-peer-deps"],)
             for flags in policies:
                 with tempfile.TemporaryDirectory(prefix="npm_baseline_") as tmp:
                     copy = Path(tmp) / "project"

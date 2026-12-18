@@ -138,6 +138,7 @@ class PythonCompatibleVersionReviewer:
     @staticmethod
     def _poetry_versions(data, packages):
         versions = {}
+        ambiguous = set()
         poetry = data.get("tool", {}).get("poetry", {})
         sections = [poetry.get("dependencies", {}), poetry.get("dev-dependencies", {})]
         sections.extend(group.get("dependencies", {}) for group in poetry.get("group", {}).values())
@@ -146,11 +147,19 @@ class PythonCompatibleVersionReviewer:
                 name = canonicalize_name(raw_name)
                 if packages is not None and name not in packages:
                     continue
-                constraint = value.get("version", "") if isinstance(value, dict) else value
-                # Poetry up emits a caret, tilde or >= constraint with its selected version.
-                match = re.fullmatch(r"(?:\^|~=|~|>=|==)?\s*(\d+(?:\.\d+)*(?:[a-zA-Z0-9.+-]*))", constraint)
-                if match:
-                    versions.setdefault(name, set()).add(match.group(1))
+                # Poetry allows multiple declarations for different Python versions or platforms.
+                alternatives = value if isinstance(value, list) else [value]
+                if not alternatives:
+                    ambiguous.add(name)
+                for alternative in alternatives:
+                    constraint = alternative.get("version", "") if isinstance(alternative, dict) else alternative
+                    # Poetry up emits a caret, tilde or >= constraint with its selected version.
+                    match = (re.fullmatch(r"(?:\^|~=|~|>=|==)?\s*(\d+(?:\.\d+)*(?:[a-zA-Z0-9.+-]*))", constraint)
+                             if isinstance(constraint, str) else None)
+                    if match:
+                        versions.setdefault(name, set()).add(match.group(1))
+                    else:
+                        ambiguous.add(name)
         project = data.get("project", {})
         requirements = list(project.get("dependencies", []))
         for group in project.get("optional-dependencies", {}).values():
@@ -162,7 +171,8 @@ class PythonCompatibleVersionReviewer:
             if (packages is None or name in packages) and len(specs) == 1 and specs[0].operator in {">=", "==", "~="}:
                 versions.setdefault(name, set()).add(specs[0].version)
         # Different constraints for one package cannot be represented by one candidate.
-        return {name: next(iter(values)) for name, values in versions.items() if len(values) == 1}
+        return {name: next(iter(values)) for name, values in versions.items()
+                if len(values) == 1 and name not in ambiguous}
 
     @classmethod
     def _run_poetry_up(cls, text, packages):

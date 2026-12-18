@@ -1,5 +1,6 @@
 """Python (pip/uv) resolution-only verification through `uv pip compile`."""
 import json
+import re
 
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
@@ -19,12 +20,22 @@ class PythonVerificationEngine(VerificationEngine):
     def normalize_name(name):
         return canonicalize_name(name)
 
-    def verify(self, manifest_file, recommendations, compatible_versions=None):
+    def verify(self, manifest_file, recommendations, compatible_versions=None, runner_context=None):
+        versions = {item.version_detected for item in (runner_context or [])
+                    if item.ecosystem == 'python' and item.version_detected}
+        self._python_version = next(iter(versions)) if len(versions) == 1 else None
+        if self._python_version and not re.fullmatch(r'\d+\.\d+(?:\.\d+)?', self._python_version):
+            raise UnsupportedVerification('Detected project Python must be a numeric major.minor version')
+        if self._python_version:
+            manifest_file.verification_note = (f'uv verification targets Python {self._python_version} '
+                                               'from the workflow project version detector; '
+                                               'this may not match the deployed runtime.')
         if manifest_file.path.endswith('pyproject.toml'):
-            manifest_file.verification_note = (
+            detail = (
                 "Verification uses uv resolution of static project dependencies; poetry.lock is not used. "
-                "Resolution uses the runner's Python and platform and does not verify a Poetry lock."
+                "Resolution uses the runner platform and does not verify a Poetry lock."
             )
+            manifest_file.verification_note = ' '.join(filter(None, [manifest_file.verification_note, detail]))
         return super().verify(manifest_file, recommendations, compatible_versions)
 
     def run_resolver(self, snapshot, project, targets):
@@ -46,8 +57,11 @@ class PythonVerificationEngine(VerificationEngine):
         constraint.write_text("".join(f"{name}=={version}\n" for name, version in upgrades.items()), encoding="utf-8")
         output = snapshot / project / ".remediation-resolved.txt"
         # Proposed pins replace only selected requirements; other constraints remain in force.
-        run(["uv", "pip", "compile", manifest.name, "--constraint", constraint.name,
-             "--only-binary", ":all:", "--output-file", output.name], snapshot / project)
+        command = ["uv", "pip", "compile", manifest.name, "--constraint", constraint.name,
+                   "--only-binary", ":all:", "--output-file", output.name]
+        if getattr(self, '_python_version', None):
+            command.extend(['--python-version', self._python_version])
+        run(command, snapshot / project)
         resolved = self._resolved_versions(output)
         for name, version in upgrades.items():
             if resolved.get(canonicalize_name(name)) != version:

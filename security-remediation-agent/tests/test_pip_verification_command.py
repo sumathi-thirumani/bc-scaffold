@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from src.engines.remediation_verification import pip_verification_engine, verification_engine
+from src.models.security_remediation_context import WorkflowRunnerContext
 
 
 def test_uv_compile_uses_binary_only_without_conflicting_no_build(monkeypatch):
@@ -28,6 +29,30 @@ def test_uv_compile_uses_binary_only_without_conflicting_no_build(monkeypatch):
     assert command[:4] == ["uv", "pip", "compile", "requirements.in"]
     assert command[command.index("--only-binary") + 1] == ":all:"
     assert "--no-build" not in command
+
+
+def test_uv_uses_python_version_from_workflow_context(monkeypatch, tmp_path):
+    from src.engines.remediation_verification.verification_engine import ManifestFile
+    calls = []
+    def compile_project(args, cwd):
+        calls.append(args)
+        (cwd / '.remediation-resolved.txt').write_text('django==5.2.17\n')
+    monkeypatch.setattr(pip_verification_engine, 'run', compile_project)
+    engine = pip_verification_engine.PythonVerificationEngine()
+    manifest = ManifestFile('requirements.txt', 'django==4.1.13')
+    engine.verify(manifest, [], runner_context=[WorkflowRunnerContext(ecosystem='python', version_detected='3.10')])
+    (tmp_path / 'requirements.txt').write_text('django==4.1.13\n')
+    engine.run_resolver(tmp_path, Path('.'), {Path('requirements.txt'): {'django': '5.2.17'}})
+    assert calls[0][calls[0].index('--python-version') + 1] == '3.10'
+    assert 'targets Python 3.10' in manifest.verification_note
+
+
+def test_rejects_invalid_python_context():
+    from src.engines.remediation_verification.verification_engine import ManifestFile, UnsupportedVerification
+    with pytest.raises(UnsupportedVerification):
+        pip_verification_engine.PythonVerificationEngine().verify(
+            ManifestFile('requirements.txt', ''), [],
+            runner_context=[WorkflowRunnerContext(ecosystem='python', version_detected='>=3.10')])
 
 
 def test_resolution_failure_includes_cli_diagnostics(monkeypatch):

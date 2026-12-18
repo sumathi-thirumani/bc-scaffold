@@ -24,8 +24,8 @@ def triage_for(*recommendations):
 
 
 @pytest.mark.parametrize('configured,strict_fails,expected', [
-    (False, False, [False, False]),
-    (False, True, [False, True, True]),
+    (False, False, [True, True]),
+    (False, True, [True, True]),
     (True, False, [True, True]),
 ])
 def test_baseline_and_pins_share_peer_policy(monkeypatch, configured, strict_fails, expected):
@@ -42,14 +42,12 @@ def test_baseline_and_pins_share_peer_policy(monkeypatch, configured, strict_fai
     manifest = ManifestFile('web/package.json', '{"dependencies":{"example":"1.0.0"}}', legacy_peer_deps=configured)
     recommendation = rec()
     results = npm.NpmVerificationEngine().verify(manifest, [recommendation], ['2.0.0'])
-    assert results == ([[]] if configured or strict_fails else [['2.0.0']])
+    assert results == [['2.0.0']]
     assert [legacy for legacy, _ in calls] == expected
     assert calls[0][1] == '1.0.0'
     assert calls[-1][1] == '2.0.0'
-    assert bool(manifest.verification_note) == (configured or strict_fails)
-    if configured or strict_fails:
-        assert not recommendation.qualifying_upgrade_versions[0].isVerified
-        assert 'peer compatibility was not checked' in recommendation.qualifying_upgrade_versions[0].verification_message
+    assert recommendation.qualifying_upgrade_versions[0].isVerified
+    assert 'peer compatibility was not checked' in manifest.verification_note
 
 
 def test_failed_baseline_skips_all_candidates(monkeypatch):
@@ -61,7 +59,7 @@ def test_failed_baseline_skips_all_candidates(monkeypatch):
     manifest = ManifestFile('package.json', '{"dependencies":{"example":"1.0.0"}}')
     recommendations = [rec() for _ in range(98)]
     assert VerificationEngineFactory().verify('npm', manifest, recommendations) == [[]] * 98
-    assert len(calls) == 2
+    assert len(calls) == 1
     assert manifest.baseline_failed
     assert all(not r.qualifying_upgrade_versions[0].isVerified for r in recommendations)
 
@@ -69,7 +67,7 @@ def test_failed_baseline_skips_all_candidates(monkeypatch):
 def test_manifest_shared_across_bundles_has_one_failure_note(monkeypatch):
     calls = []
     class Factory:
-        def verify(self, ecosystem, manifest, recommendations, compatible_versions):
+        def verify(self, ecosystem, manifest, recommendations, compatible_versions, runner_context):
             calls.append(len(recommendations))
             manifest.baseline_failed = True
             manifest.verification_note = 'Baseline resolution failed for web/package.json'

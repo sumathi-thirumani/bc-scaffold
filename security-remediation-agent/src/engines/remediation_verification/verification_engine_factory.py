@@ -32,7 +32,7 @@ class VerificationEngineFactory:
         raise UnsupportedVerification(f"Resolution-only verification is not supported for {ecosystem}")
 
     def verify(self, ecosystem: str, manifest_file: ManifestFile, recommendations: list,
-               compatible_versions: list | None = None) -> list[list[str]]:
+               compatible_versions: list | None = None, runner_context=None) -> list[list[str]]:
         """Verified versions per recommendation; empty where unsupported, unresolved or failed."""
         try:
             engine = self.create(ecosystem)
@@ -40,7 +40,7 @@ class VerificationEngineFactory:
                 manager = json.loads(manifest_file.content).get("packageManager", "")
                 if manager.startswith("yarn@") or (manifest_file.lock_path or "").endswith("yarn.lock"):
                     engine = YarnVerificationEngine()
-            return engine.verify(manifest_file, recommendations, compatible_versions)
+            return engine.verify(manifest_file, recommendations, compatible_versions, runner_context)
         except Exception as exc:
             logger.warning("Verification failed for %s: %s", manifest_file.path, exc)
             message = ("Verification skipped: manifest baseline failed; see manifest note"

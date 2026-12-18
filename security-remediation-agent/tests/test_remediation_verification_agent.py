@@ -6,6 +6,7 @@ from src.agents.remediation_verification_agent import RemediationVerificationAge
 from src.engines.remediation_verification.verification_engine import ManifestFile
 from src.models.remediation_plan import RemediationPlan, RemeditionPackageBundle
 from src.models.security_package_triage import PackageUpgradeRecommendation, SecurityPackageTriage
+from src.models.security_remediation_context import WorkflowRunnerContext
 
 
 def test_agent_populates_versions_and_keeps_failures_unresolved():
@@ -17,7 +18,7 @@ def test_agent_populates_versions_and_keeps_failures_unresolved():
             compatible_versions={"a": "2.0.0", "b": "2.0.0"})
     plan = RemediationPlan([RemeditionPackageBundle("npm", "default", "high", [triage])])
     class Factory:
-        def verify(self, ecosystem, manifest, recommendations, compatible_versions):
+        def verify(self, ecosystem, manifest, recommendations, compatible_versions, runner_context):
             assert compatible_versions == ["2.0.0", "2.0.0"]
             return [["2.0.0"], []]
     agent = RemediationVerificationAgent(manifest_tool=NS(), engine_factory=Factory())
@@ -41,13 +42,28 @@ def test_missing_manifest_clears_previous_verification():
     assert rec.qualifying_upgrade_versions[0].verification_status == "FAILED"
 
 
+def test_project_python_is_passed_to_verification_context():
+    recommendation = PackageUpgradeRecommendation(package='django', from_version='4.1', qualifying_upgrade_versions=['5.2'])
+    triage = SecurityPackageTriage(package='django', ecosystem='pip', manifest_path='requirements.txt',
+        vulnerablility_version_range='', vulnerablility_fixed_version='', package_upgrade_recommendations=[recommendation])
+    plan = NS(remediation_plan_bundles=[NS(packages=[triage])])
+    class Factory:
+        def verify(self, ecosystem, manifest, recommendations, compatible_versions, runner_context):
+            assert runner_context[0].version_detected == '3.10'
+            return [[]]
+    agent = RemediationVerificationAgent(manifest_tool=NS(), engine_factory=Factory())
+    agent._manifest_file = AsyncMock(return_value=ManifestFile('requirements.txt', 'django==4.1'))
+    asyncio.run(agent.verify(plan, {'owner': 'o', 'name': 'r', 'runner_context': [
+        WorkflowRunnerContext(ecosystem='python', version_detected='3.10')]}))
+
+
 
 def test_timeout_worker_cannot_mutate_published_candidates(monkeypatch):
     import threading
     from src.agents import remediation_verification_agent as module
     ready, release = threading.Event(), threading.Event()
     class SlowFactory:
-        def verify(self, ecosystem, manifest, recommendations, compatible_versions):
+        def verify(self, ecosystem, manifest, recommendations, compatible_versions, runner_context):
             ready.set()
             release.wait(2)
             recommendations[0].qualifying_upgrade_versions[0].isVerified = True

@@ -10,7 +10,7 @@ class YarnVerificationEngine(VerificationEngine):
     def normalize_name(name):
         return name.casefold()
 
-    def verify(self, manifest_file, recommendations, compatible_versions=None):
+    def verify(self, manifest_file, recommendations, compatible_versions=None, runner_context=None):
         if manifest_file.unsupported_reason:
             raise UnsupportedVerification(manifest_file.unsupported_reason)
         if not manifest_file.lock_path or not manifest_file.lock_path.endswith("/yarn.lock") and manifest_file.lock_path != "yarn.lock":

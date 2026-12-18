@@ -64,7 +64,7 @@ class RemediationVerificationAgent:
                 try:
                     results = await asyncio.wait_for(asyncio.to_thread(
                         self._verify_snapshot, ecosystem, isolated_manifest, isolated_recommendations,
-                        compatible_versions), VERIFICATION_TIMEOUT_SECONDS)
+                        compatible_versions, deepcopy(repo.get('runner_context', []))), VERIFICATION_TIMEOUT_SECONDS)
                     manifest_file = isolated_manifest
                     for original, checked in zip(recommendations, isolated_recommendations):
                         for candidate, outcome in zip(original.qualifying_upgrade_versions, checked.qualifying_upgrade_versions):
@@ -76,9 +76,10 @@ class RemediationVerificationAgent:
                     VerificationEngineFactory.mark_failed(recommendations, "Verification timed out")
                     results = [[] for _ in recommendations]
             if manifest_file and manifest_file.verification_note:
-                triage = entries[0][0]
-                if manifest_file.verification_note not in triage.notes:
-                    triage.notes = f"{triage.notes}\n{manifest_file.verification_note}".strip()
+                note_entries = entries if 'used --legacy-peer-deps' in manifest_file.verification_note else entries[:1]
+                for triage, _ in note_entries:
+                    if manifest_file.verification_note not in triage.notes:
+                        triage.notes = f"{triage.notes}\n{manifest_file.verification_note}".strip()
             for (triage, recommendation), versions in zip(entries, results):
                 triage.verified_versions[recommendation.package] = versions[0] if versions else None
                 if manifest_file:
@@ -90,11 +91,11 @@ class RemediationVerificationAgent:
                     self._note_failure(triage, recommendation)
         return remediation_plan
 
-    def _verify_snapshot(self, ecosystem, manifest, recommendations, compatible_versions):
+    def _verify_snapshot(self, ecosystem, manifest, recommendations, compatible_versions, runner_context):
         """Bound subprocess lifetimes and keep worker mutations private until completion."""
         token = VERIFICATION_DEADLINE.set(time.monotonic() + VERIFICATION_TIMEOUT_SECONDS)
         try:
-            return self.engine_factory.verify(ecosystem, manifest, recommendations, compatible_versions)
+            return self.engine_factory.verify(ecosystem, manifest, recommendations, compatible_versions, runner_context)
         finally:
             VERIFICATION_DEADLINE.reset(token)
 

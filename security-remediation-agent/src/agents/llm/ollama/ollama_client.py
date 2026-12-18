@@ -36,10 +36,10 @@ class OllamaClient:
             return False
 
     async def run(self, payload: str, messages: list[dict[str, Any]], *,
-                  format: str | dict[str, Any] | None = "json", tools: list | None = None) -> Any:
+                  format: str | dict[str, Any] | None = "json", tools: list | None = None,
+                  think: bool | None = None, options: dict[str, Any] | None = None) -> Any:
         started = time.monotonic()
         config = self.contextConfig
-        logger.info("Ollama input: %s", payload)
         logger.info("Ollama request: model=%s, timeout=%ss, context=%d",
                     config.model, config.timeout, config.context_size)
         try:
@@ -48,9 +48,11 @@ class OllamaClient:
                 extra["format"] = format
             if tools:
                 extra["tools"] = tools
+            if think is not None:
+                extra["think"] = think
             return await asyncio.wait_for(self.client.chat(
                 model=config.model, stream=False, **extra,
-                options={"temperature": 0, "num_ctx": config.context_size},
+                options={"temperature": 0, "num_ctx": config.context_size, **(options or {})},
                 messages=messages,
             ), timeout=config.timeout)
         except (TimeoutException, asyncio.TimeoutError) as exc:

@@ -8,8 +8,8 @@ GitHub Actions workflow passes), then defaults:
     SECURITY_REMEDIATION_VERIFICATION_ENABLED  true/false, default: true
     SECURITY_REMEDIATION_LLM_ENABLED           true/false, default: false (group with a local Ollama
                                                model when the repository has no Renovate config)
-    SECURITY_REMEDIATION_ADDITIONAL_UPDATES    true/false, default: false (also plan non-vulnerable
-                                               updates found by the compatible-version review)
+    SECURITY_REMEDIATION_ADVICE_STATUSES       comma-separated verification statuses that get LLM compatibility
+                                               advice when LLM is enabled, default: FAILED,NOT VERIFIED
     SECURITY_REMEDIATION_ARTIFACT_OUTPUT       true/false, default: true (write remediation-plan.json
                                                and renovate.json5)
     GITHUB_TOKEN                               required; never read from a file
@@ -30,7 +30,10 @@ ECOSYSTEMS_ENV = "SECURITY_REMEDIATION_ECOSYSTEMS"
 VERIFICATION_ENV = "SECURITY_REMEDIATION_VERIFICATION_ENABLED"
 TOKEN_ENV = "GITHUB_TOKEN"
 LLM_ENABLED_ENV = "SECURITY_REMEDIATION_LLM_ENABLED"
-ADDITIONAL_UPDATES_ENV = "SECURITY_REMEDIATION_ADDITIONAL_UPDATES"
+LLM_GROUPING_ENV = "SECURITY_REMEDIATION_LLM_GROUPING_ENABLED"
+LLM_ADVICE_ENV = "SECURITY_REMEDIATION_LLM_VERIFICATION_ADVICE_ENABLED"
+ADVICE_STATUSES_ENV = "SECURITY_REMEDIATION_ADVICE_STATUSES"
+DEFAULT_ADVICE_STATUSES = frozenset({"FAILED", "NOT VERIFIED"})
 ARTIFACT_OUTPUT_ENV = "SECURITY_REMEDIATION_ARTIFACT_OUTPUT"
 REPOSITORY_ENV = "GITHUB_REPOSITORY"
 
@@ -67,6 +70,16 @@ def parse_bool(value: str | bool | None, default: bool, name: str) -> bool:
     raise ConfigError(f"{name} must be true or false, got {value!r}")
 
 
+def parse_advice_statuses(value: str | None) -> frozenset[str]:
+    if not value or not value.strip():
+        return DEFAULT_ADVICE_STATUSES
+    statuses = frozenset(item.strip().upper() for item in value.split(",") if item.strip())
+    unknown = statuses - {"FAILED", "NOT VERIFIED", "SUCCESS"}
+    if unknown:
+        raise ConfigError(f"{ADVICE_STATUSES_ENV} has unknown statuses: {sorted(unknown)}")
+    return statuses
+
+
 def parse_ecosystems(value: str | list[str] | None) -> frozenset[str]:
     supported = SecurityRemediationConstants.SUPPORTED_ECOSYSTEMS
     if value is None or value == "" or value == []:
@@ -101,7 +114,9 @@ class SecurityRemediationConfig:
     ecosystems: frozenset[str] = SecurityRemediationConstants.SUPPORTED_ECOSYSTEMS
     verification_enabled: bool = True
     llm_enabled: bool = False
-    additional_updates: bool = False
+    llm_grouping_enabled: bool = True
+    llm_verification_advice_enabled: bool = True
+    advice_statuses: frozenset[str] = DEFAULT_ADVICE_STATUSES
     artifact_output: bool = True
     ref: str | None = None
 
@@ -121,7 +136,9 @@ class SecurityRemediationConfig:
         ecosystems: str | list[str] | None = None,
         verification_enabled: bool | str | None = None,
         llm_enabled: bool | str | None = None,
-        additional_updates: bool | str | None = None,
+        llm_grouping_enabled: bool | str | None = None,
+        llm_verification_advice_enabled: bool | str | None = None,
+        advice_statuses: str | None = None,
         artifact_output: bool | str | None = None,
         ref: str | None = None,
         env: Mapping[str, str] | None = None,
@@ -159,11 +176,14 @@ class SecurityRemediationConfig:
                 False,
                 LLM_ENABLED_ENV,
             ),
-            additional_updates=parse_bool(
-                additional_updates if additional_updates is not None else env.get(ADDITIONAL_UPDATES_ENV),
-                False,
-                ADDITIONAL_UPDATES_ENV,
-            ),
+            llm_grouping_enabled=parse_bool(
+                llm_grouping_enabled if llm_grouping_enabled is not None else env.get(LLM_GROUPING_ENV),
+                True, LLM_GROUPING_ENV),
+            llm_verification_advice_enabled=parse_bool(
+                llm_verification_advice_enabled if llm_verification_advice_enabled is not None else env.get(LLM_ADVICE_ENV),
+                True, LLM_ADVICE_ENV),
+            advice_statuses=parse_advice_statuses(
+                advice_statuses if advice_statuses is not None else env.get(ADVICE_STATUSES_ENV)),
             artifact_output=parse_bool(
                 artifact_output if artifact_output is not None else env.get(ARTIFACT_OUTPUT_ENV),
                 True,

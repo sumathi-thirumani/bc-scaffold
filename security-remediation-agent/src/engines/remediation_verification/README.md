@@ -29,19 +29,13 @@ Unsupported verification is retained as a failed candidate internally with a dia
 
 ### npm
 
-Resolve the original manifest first, then pin upgrades using the same peer policy:
-
-```text
-npm install --package-lock-only --ignore-scripts --no-audit --no-fund --legacy-peer-deps=false --strict-peer-deps
-```
-
-A root/project `.npmrc` setting of `legacy-peer-deps=true` selects legacy mode, with project settings taking precedence. Otherwise, only a baseline `ERESOLVE` failure triggers a legacy retry:
+Resolve the original manifest first, then pin upgrades using legacy peer dependency handling:
 
 ```text
 npm install --package-lock-only --ignore-scripts --no-audit --no-fund --legacy-peer-deps
 ```
 
-A failed baseline stops verification. Legacy resolution is diagnostic only: it does not produce verified versions or verified Renovate rules because peer requirements are not checked. Strict success means npm exited successfully; the lockfile graph is not inspected, and builds and tests remain separate.
+A failed baseline stops verification. Success means npm resolved with legacy peer handling; peer compatibility is not checked and this limitation is recorded in verification notes. The lockfile graph is not inspected, and builds and tests remain separate.
 
 ### Yarn Classic
 
@@ -72,6 +66,8 @@ Compile requirements or supported PEP 621 inputs with exact candidate constraint
 ```text
 uv pip compile <manifest> --constraint .remediation-constraints.txt --only-binary :all: --output-file .remediation-resolved.txt
 ```
+
+When the workflow detects a project Python version, the agent passes it as `--python-version` to uv. The detected version may be an inferred member of a declared range rather than the deployed runtime; if no version is detected, uv uses its default environment. This does not install a Python interpreter or change Poetry, Node.js, or .NET runtimes.
 
 Selected requirement specifiers are replaced in a temporary snapshot, including static PEP 621 `[project].dependencies`. The output must contain the requested versions. Projects with a `[tool.poetry]` section can use this path only when their dependencies are fully represented by supported static PEP 621 declarations; legacy Poetry dependencies, Poetry-specific sources or groups, optional dependencies, and uv sources remain unsupported. This is uv resolution for the runner's Python and platform, not native Poetry lock verification; `poetry.lock` is not used to select versions. Binary-only resolution may fail for source or Git dependencies.
 
