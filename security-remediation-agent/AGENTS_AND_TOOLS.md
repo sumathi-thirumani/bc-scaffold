@@ -75,11 +75,7 @@ python -m pip install --dry-run --ignore-installed --report <report.json> -r <re
 
 #### Poetry
 
-Prefers `uv tool run poetry`; falls back to `poetry` on PATH:
-
-```text
-uv tool run poetry show <package> --tree --why
-```
+Reads the dependency graph from `poetry.lock` (each locked package lists its own dependencies, so requirers are found by reversing them) and direct dependencies from `pyproject.toml`. No Poetry, uv or network access is needed, and nothing is installed. Markers and extras are not evaluated.
 
 #### NuGet
 

@@ -121,6 +121,8 @@ class RemediationVerificationAgent:
         if content is None:
             return None
         lock_path = ManifestTool.lockfile_path(ecosystem, manifest_path)
+        if declaration.endswith('pyproject.toml') and ecosystem.lower() in PIP_ECOSYSTEMS | {'poetry'}:
+            lock_path = str(PurePosixPath(declaration).with_name('poetry.lock'))
         is_node = ecosystem.lower() in {"npm", "npm_and_yarn", "yarn"}
         manager = json.loads(content).get("packageManager", "") if is_node else ""
         if is_node and (ecosystem.lower() == "yarn" or manager.startswith("yarn@")):

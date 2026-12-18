@@ -11,7 +11,7 @@ const { buildUpgradeOptionsSection } = require('./upgrade-options');
 
 // run: { id, url } of the workflow run; remediationPlan: parsed orchestrator output.
 function buildIssueBody({
-  ecosystem, upgradeGroup, group, categoryMap, groupPRs, baseBranch, run, remediationPlan,
+  ecosystem, upgradeGroup, group, categoryMap, groupPRs, baseBranch, run, remediationPlan, compact = false,
 }) {
   const groupPlansSet = new Set(group.plans);
   const sourceBundle = (remediationPlan.remediation_plan_bundles || []).find(bundle =>
@@ -20,16 +20,25 @@ function buildIssueBody({
   let body = `# [${ecosystem}] [${upgradeGroup}]\n\n`;
   body += `**Base Branch**: \`${baseBranch}\`\n`;
   body += `**Workflow Run**: [#${run.id}](${run.url})\n\n`;
-  body += buildPackageSummarySection(ecosystem, group.plans);
+  body += compact ? 'Vulnerability findings, dependency graph, and package summary are available in the issue artifacts.\n\n'
+    : buildPackageSummarySection(ecosystem, group.plans);
   body += buildUpgradeOptionsSection(group.plans, sourceBundle?.upgrade_targets);
   body += buildAcceptanceCriteriaSection(group.plans, sourceBundle?.upgrade_targets);
   body += buildRemediationPRsSection(ecosystem, categoryMap, groupPlansSet, groupPRs);
   body += buildReconciliationNotesSection(ecosystem, remediationPlan.reconciliation_info);
-  body += buildCategoryDetailSections(ecosystem, categoryMap, groupPlansSet, groupPRs);
+  if (!compact) body += buildCategoryDetailSections(ecosystem, categoryMap, groupPlansSet, groupPRs);
   body += mergeOrderSection();
   body += footerSection(run.url);
 
-  return truncateForGitHub(body, run.url);
+  return compact ? truncateForGitHub(body, run.url) : body;
 }
 
-module.exports = { buildIssueBody, getCategory, getImpact, isTransitivePlan };
+function buildFindingsAttachments({ ecosystem, group, categoryMap, groupPRs }) {
+  return {
+    'package-vulnerability-summary': buildPackageSummarySection(ecosystem, group.plans),
+    'vulnerability-findings': buildCategoryDetailSections(ecosystem, categoryMap, new Set(group.plans), groupPRs)
+      || '## Vulnerability Findings & Dependency Graph\n\nNo findings in this group.\n',
+  };
+}
+
+module.exports = { buildIssueBody, buildFindingsAttachments, getCategory, getImpact, isTransitivePlan };

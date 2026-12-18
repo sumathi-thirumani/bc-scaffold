@@ -205,7 +205,7 @@ class CompatibilityAdvisorAgent:
         payload = json.dumps(data, separators=(",", ":"))
         schema = CompatibilityAdvice.model_json_schema()
         last_error = None
-        for _ in range(2):
+        for _ in range(1):
             messages = [
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": json.dumps({"input": data, "feedback": feedback})},

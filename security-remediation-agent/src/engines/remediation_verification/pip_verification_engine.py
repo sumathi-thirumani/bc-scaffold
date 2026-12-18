@@ -1,6 +1,10 @@
 """Python (pip/uv) resolution-only verification through `uv pip compile`."""
 import json
 import re
+import shutil
+
+import tomlkit
+from packaging.version import InvalidVersion, Version
 
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
@@ -15,7 +19,7 @@ class PythonVerificationEngine(VerificationEngine):
 
     Core idea: replace selected requirement specifiers, retain unrelated constraints,
     compile the graph, and confirm selected versions in the output. Native Poetry
-    and uv workspace resolution are unsupported."""
+    and uv workspace resolution are unsupported unless handled by Poetry dry-run."""
     @staticmethod
     def normalize_name(name):
         return canonicalize_name(name)
@@ -26,11 +30,18 @@ class PythonVerificationEngine(VerificationEngine):
         self._python_version = next(iter(versions)) if len(versions) == 1 else None
         if self._python_version and not re.fullmatch(r'\d+\.\d+(?:\.\d+)?', self._python_version):
             raise UnsupportedVerification('Detected project Python must be a numeric major.minor version')
-        if self._python_version:
+        data = tomlkit.parse(manifest_file.content) if manifest_file.path.endswith('pyproject.toml') else {}
+        self._poetry_project = bool(data.get('tool', {}).get('poetry', {}).get('dependencies'))
+        if self._poetry_project:
+            if not manifest_file.lock_path or manifest_file.lock_content is None:
+                raise UnsupportedVerification('Poetry dry-run verification requires poetry.lock')
+            manifest_file.verification_note = ('Verification uses poetry update --dry-run with exact candidate pins; '
+                'no project dependencies are installed. Resolution does not verify an application build.')
+        elif self._python_version:
             manifest_file.verification_note = (f'uv verification targets Python {self._python_version} '
                                                'from the workflow python_version input; '
                                                'this may not match the deployed runtime.')
-        if manifest_file.path.endswith('pyproject.toml'):
+        if manifest_file.path.endswith('pyproject.toml') and not self._poetry_project:
             detail = (
                 "Verification uses uv resolution of static project dependencies; poetry.lock is not used. "
                 "Resolution uses the runner platform and does not verify a Poetry lock."
@@ -44,6 +55,9 @@ class PythonVerificationEngine(VerificationEngine):
         if len(targets) != 1:
             raise UnsupportedVerification("Multiple Python manifests require an explicit shared resolution input")
         manifest, upgrades = next(iter(targets.items()))
+        if manifest.name == 'pyproject.toml' and getattr(self, '_poetry_project', False):
+            self._run_poetry_dry_run(snapshot / manifest, upgrades)
+            return
         if manifest.name == "pyproject.toml":
             data = tomli.loads((snapshot / manifest).read_text(encoding="utf-8"))
             for parent in [project, *project.parents]:
@@ -66,6 +80,48 @@ class PythonVerificationEngine(VerificationEngine):
         for name, version in upgrades.items():
             if resolved.get(canonicalize_name(name)) != version:
                 raise ValueError(f"Resolved graph does not contain the requested {name}=={version}")
+
+    def _run_poetry_dry_run(self, manifest, upgrades):
+        document = tomlkit.parse(manifest.read_text(encoding='utf-8'))
+        poetry = document['tool']['poetry']
+        if document.get('project', {}).get('dependencies') or document.get('project', {}).get('optional-dependencies'):
+            raise UnsupportedVerification('Mixed Poetry and project dependency declarations require a richer snapshot')
+        sections = [poetry.get('dependencies', {}), poetry.get('dev-dependencies', {})]
+        sections.extend(group.get('dependencies', {}) for group in poetry.get('group', {}).values())
+        pins = {canonicalize_name(name): version for name, version in upgrades.items()}
+        for version in pins.values():
+            try:
+                Version(version)
+            except InvalidVersion as exc:
+                raise UnsupportedVerification(f'Invalid Poetry candidate version: {version}') from exc
+        found = set()
+        for section in sections:
+            for name, declaration in section.items():
+                items = declaration if isinstance(declaration, list) else [declaration]
+                if any(isinstance(item, dict) and 'path' in item for item in items):
+                    raise UnsupportedVerification('Poetry path dependencies require a richer snapshot')
+                key = canonicalize_name(name)
+                if key not in pins:
+                    continue
+                if isinstance(declaration, str):
+                    section[name] = pins[key]
+                elif isinstance(declaration, dict) and 'version' in declaration and not any(
+                        item in declaration for item in ('git', 'url', 'path')):
+                    declaration['version'] = pins[key]
+                else:
+                    raise UnsupportedVerification(f'Poetry candidate {name} has an unsupported or conditional declaration')
+                found.add(key)
+        if set(pins) != found:
+            raise UnsupportedVerification('Poetry candidates must be directly declared: ' + ', '.join(sorted(set(pins) - found)))
+        manifest.write_text(tomlkit.dumps(document), encoding='utf-8')
+        env = {'POETRY_VIRTUALENVS_CREATE': 'true', 'POETRY_VIRTUALENVS_IN_PROJECT': 'true',
+               'POETRY_NO_INTERACTION': '1'}
+        if self._python_version:
+            interpreter = shutil.which(f'python{self._python_version}')
+            if not interpreter:
+                raise UnsupportedVerification(f'Python {self._python_version} interpreter is unavailable for Poetry')
+            run(['poetry', 'env', 'use', interpreter, '--no-interaction', '--no-ansi'], manifest.parent, env)
+        run(['poetry', 'update', *sorted(pins), '--dry-run', '--no-interaction', '--no-ansi'], manifest.parent, env)
 
     @staticmethod
     def _pin_pyproject(path, data, upgrades):

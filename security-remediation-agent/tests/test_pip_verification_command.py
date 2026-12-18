@@ -55,6 +55,49 @@ def test_rejects_invalid_python_context():
             runner_context=[WorkflowRunnerContext(ecosystem='python', version_detected='>=3.10')])
 
 
+def test_poetry_dry_run_pins_group_together_without_install(monkeypatch, tmp_path):
+    import tomli
+    manifest = tmp_path / 'pyproject.toml'
+    manifest.write_text('[tool.poetry.dependencies]\npython="^3.10"\ndjango="^4.2"\n'
+                        '[tool.poetry.group.dev.dependencies]\npytest={version="^7", optional=true}\n', encoding='utf-8')
+    calls = []
+    def capture(command, cwd, env):
+        calls.append(command)
+        data = tomli.loads(manifest.read_text(encoding='utf-8'))
+        assert data['tool']['poetry']['dependencies']['django'] == '4.2.26'
+        assert data['tool']['poetry']['group']['dev']['dependencies']['pytest']['version'] == '8.0'
+    monkeypatch.setattr(pip_verification_engine, 'run', capture)
+    engine = pip_verification_engine.PythonVerificationEngine()
+    engine._python_version = None
+    engine._run_poetry_dry_run(manifest, {'django': '4.2.26', 'pytest': '8.0'})
+    assert calls == [['poetry', 'update', 'django', 'pytest', '--dry-run', '--no-interaction', '--no-ansi']]
+
+
+def test_poetry_conditional_candidate_is_not_silently_verified(tmp_path):
+    from src.engines.remediation_verification.verification_engine import UnsupportedVerification
+    manifest = tmp_path / 'pyproject.toml'
+    manifest.write_text('[tool.poetry.dependencies]\nfoo=[{version="^1",python="<3.10"},{version="^2",python=">=3.10"}]\n')
+    with pytest.raises(UnsupportedVerification, match='conditional'):
+        pip_verification_engine.PythonVerificationEngine()._run_poetry_dry_run(manifest, {'foo': '3.0'})
+
+
+def test_poetry_verification_runs_in_snapshot_and_keeps_original(monkeypatch):
+    from src.engines.remediation_verification.verification_engine import ManifestFile
+    from src.models.security_package_triage import PackageUpgradeRecommendation
+    original = '[tool.poetry.dependencies]\npython="^3.10"\ndjango="^4.2"\n'
+    manifest = ManifestFile('api/pyproject.toml', original, 'api/poetry.lock', 'lock contents')
+    rec = PackageUpgradeRecommendation(package='django', from_version='4.2', qualifying_upgrade_versions=['4.2.26'])
+    commands = []
+    def capture(command, cwd, env):
+        commands.append(command)
+        assert (cwd / 'poetry.lock').read_text() == 'lock contents'
+        assert '4.2.26' in (cwd / 'pyproject.toml').read_text()
+    monkeypatch.setattr(pip_verification_engine, 'run', capture)
+    assert pip_verification_engine.PythonVerificationEngine().verify(manifest, [rec]) == [['4.2.26']]
+    assert manifest.content == original
+    assert commands[0][:3] == ['poetry', 'update', 'django']
+
+
 def test_resolution_failure_includes_cli_diagnostics(monkeypatch):
     monkeypatch.setattr(verification_engine.shutil, "which", lambda name: "uv")
     monkeypatch.setattr(verification_engine.subprocess, "run", lambda *args, **kwargs:

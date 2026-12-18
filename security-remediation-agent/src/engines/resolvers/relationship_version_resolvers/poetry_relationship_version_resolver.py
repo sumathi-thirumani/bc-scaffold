@@ -187,7 +187,8 @@ class PoetryRelationshipVersionResolver:
             result = subprocess.run(
                 [executable, 'show', target, '--tree', '--why', '--no-ansi', '--no-interaction'],
                 cwd=root, capture_output=True, text=True, encoding='utf-8', errors='replace',
-                timeout=60, env=minimal_subprocess_env({'POETRY_VIRTUALENVS_CREATE': 'false',
+                timeout=60, env=minimal_subprocess_env({'POETRY_VIRTUALENVS_CREATE': 'true',
+                                                        'POETRY_VIRTUALENVS_IN_PROJECT': 'true',
                                                         'POETRY_NO_INTERACTION': '1'}),
             )
         if result.returncode:

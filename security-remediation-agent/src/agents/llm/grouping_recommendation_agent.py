@@ -14,7 +14,7 @@ from ...models.security_package_triage import SecurityPackageTriage
 
 logger = logging.getLogger(__name__)
 
-MAX_GROUPING_ATTEMPTS = 3
+MAX_GROUPING_ATTEMPTS = 1
 
 
 class GroupingValidationError(ValueError):

@@ -112,6 +112,8 @@ def test_poetry_reverse_tree_is_used_when_valid(monkeypatch):
     monkeypatch.setattr(module.shutil, 'which', lambda _: 'poetry')
     def run(command, **kwargs):
         assert command[1:5] == ['show', 'urllib3', '--tree', '--why']
+        assert kwargs['env']['POETRY_VIRTUALENVS_CREATE'] == 'true'
+        assert kwargs['env']['POETRY_VIRTUALENVS_IN_PROJECT'] == 'true'
         return SimpleNamespace(returncode=0, stdout='urllib3 2.8.0\n├── botocore >=1\n│   └── boto3 >=1\n└── requests >=1\n', stderr='')
     monkeypatch.setattr(module.subprocess, 'run', run)
     occurrence = resolver().resolve('urllib3')['occurrences'][0]

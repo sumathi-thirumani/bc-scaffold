@@ -69,7 +69,9 @@ uv pip compile <manifest> --constraint .remediation-constraints.txt --only-binar
 
 When the workflow detects a project Python version, the agent passes it as `--python-version` to uv. The detected version may be an inferred member of a declared range rather than the deployed runtime; if no version is detected, uv uses its default environment. This does not install a Python interpreter or change Poetry, Node.js, or .NET runtimes.
 
-Selected requirement specifiers are replaced in a temporary snapshot, including static PEP 621 `[project].dependencies`. The output must contain the requested versions. Projects with a `[tool.poetry]` section can use this path only when their dependencies are fully represented by supported static PEP 621 declarations; legacy Poetry dependencies, Poetry-specific sources or groups, optional dependencies, and uv sources remain unsupported. This is uv resolution for the runner's Python and platform, not native Poetry lock verification; `poetry.lock` is not used to select versions. Binary-only resolution may fail for source or Git dependencies.
+Selected requirement specifiers are replaced in a temporary snapshot, including static PEP 621 `[project].dependencies`. The output must contain the requested versions. This uv resolution does not use `poetry.lock`. Binary-only resolution may fail for source or Git dependencies.
+
+For legacy `[tool.poetry.dependencies]`, the agent copies the manifest and `poetry.lock`, pins supported direct candidates together, and runs `poetry update <packages> --dry-run --no-interaction --no-ansi`. Poetry and any detected project Python interpreter must be available. Poetry resolves without installing the project dependencies; successful resolution does not verify a build or inspect a newly generated lockfile. Conditional candidate declarations, local path dependencies, mixed Poetry and PEP 621 dependency declarations, and missing lockfiles remain unsupported. Registry access and source credentials may be required.
 
 ### NuGet
 
@@ -86,6 +88,6 @@ The staged lockfile is removed before restore. Requested versions must appear in
 ## Limits
 
 - Snapshots contain one manifest and its available lockfile. Workspace siblings, local dependencies, shared build files, and private registry configuration are not staged.
-- Yarn 2/3, Yarn workspaces, pnpm-native projects, native Poetry, uv workspaces, and NuGet central versions without inline overrides are unsupported.
+- Yarn 2/3, Yarn workspaces, pnpm-native projects, uv workspaces, and NuGet central versions without inline overrides are unsupported.
 - Each command has up to five minutes within a fifteen-minute manifest verification budget. Timed-out workers cannot publish results.
 - Resolution may access registries. It checks dependency resolution on the runner; application builds, tests, and independent security scans remain separate.

@@ -5,7 +5,7 @@
 // Issue body sections live in ./issue-template (located via ISSUE_TEMPLATE_DIR).
 
 const fs = require('fs');
-const { buildIssueBody, getCategory, getImpact, isTransitivePlan } = require(process.env.ISSUE_TEMPLATE_DIR);
+const { buildIssueBody, buildFindingsAttachments, getCategory, getImpact, isTransitivePlan } = require(process.env.ISSUE_TEMPLATE_DIR);
 const { verificationNotes } = require(`${process.env.ISSUE_TEMPLATE_DIR}/../verification-notes`);
 const { owner, repo } = context.repo;
 core.info(`Operating on caller repository: ${owner}/${repo}`);
@@ -89,6 +89,47 @@ async function attachVerificationNotes(issueNumber, group) {
   }
 }
 
+async function attachFindings(issueNumber, attachments) {
+  const route = '/repos/{owner}/{repo}/issues/{issue_number}/artifacts';
+  const params = { owner, repo, issue_number: issueNumber,
+    headers: { 'X-GitHub-Api-Version': '2026-03-10' } };
+  // Bound each Markdown artifact to avoid replacing the issue body limit with another oversized request.
+  try {
+    const existing = await github.paginate(`GET ${route}`, { ...params, per_page: 100 });
+    const desired = new Set();
+    for (const [stem, content] of Object.entries(attachments)) {
+      const parts = [];
+      let part = '';
+      let bytes = 0;
+      for (const character of content) {
+        const size = Buffer.byteLength(character, 'utf8');
+        if (bytes + size > 48000) {
+          parts.push(part);
+          part = '';
+          bytes = 0;
+        }
+        part += character;
+        bytes += size;
+      }
+      if (part) parts.push(part);
+      for (const [index, body] of parts.entries()) {
+        const name = parts.length === 1 ? `${stem}.md` : `${stem}-${index + 1}.md`;
+        desired.add(name);
+        const artifact = existing.find(item => item.name === name && item.type === 'generic');
+        if (artifact) await github.request(`PATCH ${route}/{artifact_number}`, { ...params, artifact_number: artifact.number, body });
+        else await github.request(`POST ${route}`, { ...params, type: 'generic', name, body });
+      }
+    }
+    for (const artifact of existing) {
+      if (artifact.type === 'generic' && /^(?:vulnerability-findings|package-vulnerability-summary)(?:-\d+)?\.md$/.test(artifact.name) && !desired.has(artifact.name)) {
+        await github.request(`DELETE ${route}/{artifact_number}`, { ...params, artifact_number: artifact.number });
+      }
+    }
+  } catch (err) {
+    core.warning(`Could not attach vulnerability findings to issue #${issueNumber}: ${err.message}`);
+  }
+}
+
 // ── Grouping ─────────────────────────────────────────────────────────────────
 
 function buildCategoryMap() {
@@ -157,7 +198,7 @@ async function createOrUpdateTrackingIssues() {
     const { ecosystem, upgradeGroup } = group;
     const title = `[Security Remediation] [${ecosystem}] [${upgradeGroup}]`;
     const groupPRs = makeGroupPRsResolver(group);
-    const body = buildIssueBody({
+    const bodyOptions = {
       ecosystem,
       upgradeGroup,
       group,
@@ -166,22 +207,37 @@ async function createOrUpdateTrackingIssues() {
       baseBranch: BASE_BRANCH,
       run: { id: context.runId, url: RUN_URL },
       remediationPlan,
-    });
+    };
+    const body = buildIssueBody(bodyOptions);
 
     const issueLabels = [SECURITY_REMEDIATION_LABEL];
 
     try {
       const existing = await findIssue(title);
+      const save = issueBody => existing
+        ? github.rest.issues.update({ owner, repo, issue_number: existing.number, body: issueBody })
+        : github.rest.issues.create({ owner, repo, title, body: issueBody, labels: issueLabels });
+      let result;
+      let useAttachments = false;
+      try {
+        result = await save(body);
+      } catch (err) {
+        if (err.status !== 422) throw err;
+        core.warning(`Issue request for ${title} returned ${err.status}; retrying with findings in artifacts.`);
+        result = await save(buildIssueBody({ ...bodyOptions, compact: true }));
+        useAttachments = true;
+      }
       if (existing) {
-        await github.rest.issues.update({ owner, repo, issue_number: existing.number, body });
         await github.rest.issues.setLabels({ owner, repo, issue_number: existing.number, labels: issueLabels });
         core.info(`Updated tracking issue #${existing.number}: ${title}`);
         createdIssues[issueKey] = { number: existing.number, url: existing.html_url, title };
+        if (useAttachments) await attachFindings(existing.number, buildFindingsAttachments({ ecosystem, group, categoryMap, groupPRs }));
         await attachVerificationNotes(existing.number, group);
       } else {
-        const issue = await github.rest.issues.create({ owner, repo, title, body, labels: issueLabels });
+        const issue = result;
         core.info(`Created tracking issue #${issue.data.number}: ${title}`);
         createdIssues[issueKey] = { number: issue.data.number, url: issue.data.html_url, title };
+        if (useAttachments) await attachFindings(issue.data.number, buildFindingsAttachments({ ecosystem, group, categoryMap, groupPRs }));
         await attachVerificationNotes(issue.data.number, group);
       }
     } catch (err) {

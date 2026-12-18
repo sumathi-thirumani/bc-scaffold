@@ -7,6 +7,79 @@ const issueTemplateDir = path.join(scriptsDir, 'issue-template');
 const source = fs.readFileSync(path.join(scriptsDir, 'create-issues.js'), 'utf8');
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 
+test('does not retry issue creation or attach findings for a non-422 error', async () => {
+  const plan = { package: { name: 'sample', ecosystem: 'npm', effective_severity: 'high',
+    current_version_range: '1.0', unique_ghsas: [], vulnerabilities: [] },
+    fix: { fix_class: 'NON_BREAKING_BUMP' }, action: { action_type: 'open_issue' }, state: {} };
+  const raw = { groups: { high: { plans: [plan] } } };
+  let attempts = 0, artifactCalls = 0;
+  const warnings = [];
+  const github = { rest: { search: { issuesAndPullRequests: async () => ({ data: { items: [] } }) },
+    issues: { getLabel: async () => ({}), create: async () => { attempts++; throw { status: 403, message: 'Forbidden' }; } } },
+    paginate: async () => { artifactCalls++; return []; }, request: async () => { artifactCalls++; } };
+  const fakeFs = { readFileSync: file => JSON.stringify(file === 'orchestrator-output.json' ? { summary: {} } : raw), writeFileSync() {} };
+  await new AsyncFunction('github', 'context', 'core', 'require', 'process', 'console', source)(
+    github, { repo: { owner: 'owner', repo: 'repo' }, serverUrl: 'https://github.com', runId: 1 },
+    { info() {}, warning(message) { warnings.push(message); } }, name => name === 'fs' ? fakeFs : require(name),
+    { env: { BASE_BRANCH: 'main', ISSUE_TEMPLATE_DIR: issueTemplateDir } }, console);
+  assert.equal(attempts, 1);
+  assert.equal(artifactCalls, 0);
+  assert.match(warnings[0], /Forbidden/);
+});
+
+test('retries rejected issue creation with two separate findings artifacts', async () => {
+  const plan = { package: { name: 'sample', ecosystem: 'npm', effective_severity: 'high',
+    current_version_range: '1.0', unique_ghsas: [], vulnerabilities: [{ ghsa_id: 'GHSA-test', summary: 'finding' }] },
+    fix: { fix_class: 'NON_BREAKING_BUMP' }, action: { action_type: 'open_issue' }, state: {} };
+  const raw = { groups: { high: { plans: [plan] } } };
+  const attempts = [], artifacts = [];
+  const github = { rest: { search: { issuesAndPullRequests: async () => ({ data: { items: [] } }) },
+    issues: { getLabel: async () => ({}), create: async args => {
+      attempts.push(args.body);
+      if (attempts.length === 1) throw { status: 422 };
+      return { data: { number: 1, html_url: 'https://example.test/1' } };
+    } } }, paginate: async () => [], request: async (route, args) => artifacts.push(args) };
+  const fakeFs = { readFileSync: file => JSON.stringify(file === 'orchestrator-output.json' ? { summary: {} } : raw), writeFileSync() {} };
+  await new AsyncFunction('github', 'context', 'core', 'require', 'process', 'console', source)(
+    github, { repo: { owner: 'owner', repo: 'repo' }, serverUrl: 'https://github.com', runId: 1 },
+    { info() {}, warning() {} }, name => name === 'fs' ? fakeFs : require(name),
+    { env: { BASE_BRANCH: 'main', ISSUE_TEMPLATE_DIR: issueTemplateDir } }, console);
+  assert.match(attempts[0], /## Package Vulnerability Summary/);
+  assert.doesNotMatch(attempts[1], /## Package Vulnerability Summary|## Vulnerability Findings/);
+  assert.deepEqual(artifacts.map(item => item.name), ['package-vulnerability-summary.md', 'vulnerability-findings.md']);
+});
+
+test('large findings are attached in bounded parts and stale parts are removed on update', async () => {
+  const description = 'large finding '.repeat(9000);
+  const plan = { package: { name: 'example', ecosystem: 'pip', effective_severity: 'high',
+    current_version_range: '1.0', unique_ghsas: [], vulnerabilities: [
+      { ghsa_id: 'GHSA-example', summary: description, cvss: 7.5 },
+    ] }, fix: { fix_class: 'NON_BREAKING_BUMP' }, action: { action_type: 'open_issue' }, state: {} };
+  const raw = { groups: { high: { plans: [plan] } } };
+  const requests = [];
+  let issueBody;
+  let attempts = 0;
+  const github = { rest: { search: { issuesAndPullRequests: async () => ({ data: { items: [
+    { title: '[Security Remediation] [pip] [Minor-Patch]', number: 23, html_url: 'https://example.test/23' },
+  ] } }) }, issues: { getLabel: async () => ({}), setLabels: async () => ({}),
+    update: async args => { if (++attempts === 1) throw { status: 422 }; issueBody = args.body; } } },
+    paginate: async () => [{ name: 'vulnerability-findings.md', type: 'generic', number: 99 }],
+    request: async (route, args) => { requests.push({ route, ...args }); } };
+  const fakeFs = { readFileSync: file => JSON.stringify(file === 'orchestrator-output.json' ? { summary: {} } : raw),
+    writeFileSync() {} };
+  await new AsyncFunction('github', 'context', 'core', 'require', 'process', 'console', source)(
+    github, { repo: { owner: 'owner', repo: 'repo' }, serverUrl: 'https://github.com', runId: 1 },
+    { info() {}, warning() {} },
+    name => name === 'fs' ? fakeFs : require(name), { env: { BASE_BRANCH: 'main', ISSUE_TEMPLATE_DIR: issueTemplateDir } }, console);
+  const parts = requests.filter(item => item.name?.startsWith('vulnerability-findings-'));
+  assert.ok(parts.length > 1);
+  assert.ok(parts.every(item => Buffer.byteLength(item.body, 'utf8') <= 48000));
+  assert.ok(parts.map(item => item.body).join('').includes(description));
+  assert.ok(requests.some(item => item.route.startsWith('DELETE ') && item.artifact_number === 99));
+  assert.doesNotMatch(issueBody, /large finding/);
+  assert.equal(attempts, 2);
+});
+
 test('current triage output produces verified parent criteria, unresolved tracking, and flat totals', async () => {
   const { prepareOutput } = require('../prepare-workflow-output');
   const remediationPlan = {
@@ -63,6 +136,9 @@ test('current triage output produces verified parent criteria, unresolved tracki
     readFileSync: file => JSON.stringify(file === 'orchestrator-output.json' ? remediationPlan : raw),
     writeFileSync: (file, data) => { output = JSON.parse(data); },
   };
+  const artifacts = [];
+  github.paginate = async () => [];
+  github.request = async (route, args) => { artifacts.push(args); return { data: {} }; };
   await new AsyncFunction('github', 'context', 'core', 'require', 'process', 'console', source)(
     github, { repo: { owner: 'owner', repo: 'repo' }, serverUrl: 'https://github.com', runId: 1 },
     { info() {}, warning(message) { throw new Error(message); } },
@@ -70,9 +146,11 @@ test('current triage output produces verified parent criteria, unresolved tracki
   );
   assert.equal(created.length, 1);
   const body = created[0].body;
-  assert.ok(body.includes('parent 1.0.0 → intermediate 2.0.0 → child 1.0.0'));
-  assert.match(body, /<summary><code>minimatch<\/code>: <code>3\.0\.4<\/code> -> <code>3\.1\.2<\/code><\/summary>/);
-  assert.doesNotMatch(body, /<summary><code>minimatch<\/code>[^\n]*3\.1\.5/);
+  const details = body;
+  assert.ok(details.includes('parent 1.0.0 → intermediate 2.0.0 → child 1.0.0'));
+  assert.equal(artifacts.filter(item => item.name === 'vulnerability-findings.md').length, 0);
+  assert.match(details, /<summary><code>minimatch<\/code>: <code>3\.0\.4<\/code> -> <code>3\.1\.2<\/code><\/summary>/);
+  assert.doesNotMatch(details, /<summary><code>minimatch<\/code>[^\n]*3\.1\.5/);
   assert.doesNotMatch(body, /and run the project tests/);
   assert.match(body, /Upgrade `parent` from `1\.0\.0` to `1\.1\.0` \[compatible: `1\.5\.0`, highest fixed: `3\.0\.0`\]\./);
   assert.match(body, /Upgrade `minimatch` from `3\.0\.4` to `3\.1\.2` \[highest fixed: `unknown`\]/);
@@ -151,6 +229,9 @@ test('tracking issues group by ecosystem and major package or minor-patch, acros
     existsSync: () => true,
     writeFileSync: (file, data) => { output = JSON.parse(data); },
   };
+  const artifacts = [];
+  github.paginate = async () => [];
+  github.request = async (route, args) => { artifacts.push(args); return { data: {} }; };
   await new AsyncFunction('github', 'context', 'core', 'require', 'process', 'console', source)(
     github, { repo: { owner: 'owner', repo: 'repo' }, serverUrl: 'https://github.com', runId: 1 },
     { info() {}, warning(message) { throw new Error(message); } },
@@ -186,9 +267,10 @@ test('tracking issues group by ecosystem and major package or minor-patch, acros
     minor.body.indexOf('## Remediation Pull Requests'));
 
   const pipIssue = created.find(i => i.title.includes('[pip]'));
-  assert.ok(pipIssue.body.includes('Transitive dependency **starlette 0.50.0** is introduced via'));
-  assert.ok(pipIssue.body.includes('- fastapi 0.125.0 → starlette 0.50.0'));
-  assert.ok(pipIssue.body.includes('- fastapi-sqlalchemy 0.2.1 → starlette 0.50.0'));
+  const pipDetails = pipIssue.body;
+  assert.ok(pipDetails.includes('Transitive dependency **starlette 0.50.0** is introduced via'));
+  assert.ok(pipDetails.includes('- fastapi 0.125.0 → starlette 0.50.0'));
+  assert.ok(pipDetails.includes('- fastapi-sqlalchemy 0.2.1 → starlette 0.50.0'));
   assert.match(pipIssue.body, /\[#20\]\(https:\/\/example\.test\/20\)/);
   assert.doesNotMatch(pipIssue.body, /<summary>Reconciliation Notes<\/summary>/);
 
@@ -235,6 +317,9 @@ test('creates one tracking issue per package bundle when bundle metadata is pres
     existsSync: () => true,
     writeFileSync: (file, data) => { output = JSON.parse(data); },
   };
+  const artifacts = [];
+  github.paginate = async () => [];
+  github.request = async (route, args) => { artifacts.push(args); return { data: {} }; };
   await new AsyncFunction('github', 'context', 'core', 'require', 'process', 'console', source)(
     github, { repo: { owner: 'owner', repo: 'repo' }, serverUrl: 'https://github.com', runId: 1 },
     { info() {}, warning(message) { throw new Error(message); } },
@@ -293,6 +378,9 @@ test('issue omits the severity summary table', async () => {
     existsSync: () => true,
     writeFileSync: (file, data) => { output = JSON.parse(data); },
   };
+  const artifacts = [];
+  github.paginate = async () => [];
+  github.request = async (route, args) => { artifacts.push(args); return { data: {} }; };
   await new AsyncFunction('github', 'context', 'core', 'require', 'process', 'console', source)(
     github, { repo: { owner: 'owner', repo: 'repo' }, serverUrl: 'https://github.com', runId: 1 },
     { info() {}, warning(message) { throw new Error(message); } },
@@ -335,6 +423,9 @@ test('AC labels higher minimum as upgrade candidate and omits matching minimum',
     existsSync: () => true,
     writeFileSync: () => {},
   };
+  const artifacts = [];
+  github.paginate = async () => [];
+  github.request = async (route, args) => { artifacts.push(args); return { data: {} }; };
   await new AsyncFunction('github', 'context', 'core', 'require', 'process', 'console', source)(
     github, { repo: { owner: 'owner', repo: 'repo' }, serverUrl: 'https://github.com', runId: 1 },
     { info() {}, warning(message) { throw new Error(message); } },
