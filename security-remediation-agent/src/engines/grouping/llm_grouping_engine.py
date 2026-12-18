@@ -8,7 +8,6 @@ from .default_grouping_engine import DefaultGroupingEngine
 from .target_partition import partition_finding
 
 logger = logging.getLogger(__name__)
-DEFAULT_GROUP = "default"
 
 
 class LlmGroupingEngine:
@@ -35,6 +34,7 @@ class LlmGroupingEngine:
                 group_of.setdefault(name, group.name)
 
         grouped: dict[tuple[str, str], list[SecurityPackageTriage]] = {}
+        ungrouped: list[SecurityPackageTriage] = []
         for package in triage_items:
             ecosystem = package.ecosystem.lower() or "unknown"
             names = {recommender.normalize_package_name(ecosystem, name): name for name in cls._targets(package)}
@@ -42,15 +42,20 @@ class LlmGroupingEngine:
                       for name, group in group_of.items()}
             groups = {}
             for key, target in names.items():
-                groups.setdefault(lookup.get(key, DEFAULT_GROUP), set()).add(target)
+                groups.setdefault(lookup.get(key), set()).add(target)
             if not groups:
-                groups[DEFAULT_GROUP] = {package.package}
+                groups[None] = {package.package}
             for name, targets in groups.items():
                 view = package if len(groups) == 1 else partition_finding(package, targets)
-                grouped.setdefault((ecosystem, name), []).append(view)
+                if name is None:
+                    ungrouped.append(view)
+                else:
+                    grouped.setdefault((ecosystem, name), []).append(view)
 
-        return [RemeditionPackageBundle(
+        bundles = [RemeditionPackageBundle(
             ecosystem=ecosystem, groupName=name,
             severity=DefaultGroupingEngine.bundle_severity(members),
             packages=sorted(members, key=lambda item: (item.package.casefold(), item.manifest_path or "")),
         ) for (ecosystem, name), members in sorted(grouped.items())]
+        # Targets the model never grouped get the standard default grouping.
+        return bundles + DefaultGroupingEngine.group_packages(ungrouped)

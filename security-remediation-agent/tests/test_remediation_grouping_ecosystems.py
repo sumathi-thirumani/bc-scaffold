@@ -72,7 +72,7 @@ def test_llm_grouping_separates_parent_upgrades():
     bundles = asyncio.run(LlmGroupingEngine.group_packages([_transitive("axios", "other")], Recommender()))
     targets = {bundle.groupName: [r.package for p in bundle.packages for r in p.package_upgrade_recommendations]
                for bundle in bundles}
-    assert targets == {"Axios": ["axios"], "default": ["other"]}
+    assert targets == {"Axios": ["axios"], "npm/minor": ["other"]}
 
 
 def test_optional_updates_only_join_security_group_for_same_manifest():

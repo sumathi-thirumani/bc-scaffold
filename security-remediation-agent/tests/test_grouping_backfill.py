@@ -31,6 +31,12 @@ def test_omitted_targets_are_retried_without_regrouping_accepted_ones():
     assert client.requested == [["a", "b", "c", "d"], ["c", "d"]]
 
 
-def test_targets_still_omitted_after_all_attempts_fail():
-    with pytest.raises(GroupingValidationError, match=r"omitted upgrade targets: \['b', 'c'\]"):
-        _recommend([[{"name": "web", "packages": ["a"]}], [], []], ["a", "b", "c"])
+def test_targets_still_omitted_after_all_attempts_are_left_for_default_grouping():
+    result, client = _recommend([[{"name": "web", "packages": ["a"]}], [], []], ["a", "b", "c"])
+    assert [(g.name, g.packages) for g in result.groups] == [("web", ["a"])]
+    assert client.requested == [["a", "b", "c"], ["b", "c"], ["b", "c"]]
+
+
+def test_invalid_first_response_with_nothing_grouped_fails():
+    with pytest.raises(GroupingValidationError):
+        _recommend([[{"name": "x", "packages": ["zzz"]}]] * 3, ["a"])

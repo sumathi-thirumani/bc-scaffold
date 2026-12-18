@@ -92,7 +92,11 @@ class GroupingRecommendationAgent:
 
     async def _recommend_ecosystem(self, ecosystem: str, names: list[str], attempt: int = 1,
                                    feedback: str = "") -> GroupingRecommendations:
-        """Keep accepted groups and recursively re-ask only for omitted targets; fail if any remain."""
+        """Keep accepted groups and recursively re-ask only for omitted targets.
+
+        Targets still ungrouped after the last attempt are left out; the grouping engine
+        places them with default grouping. Fails only when nothing at all could be grouped.
+        """
         try:
             groups = await self._request_groups(ecosystem, names, feedback)
         except GroupingValidationError as exc:
@@ -110,10 +114,13 @@ class GroupingRecommendationAgent:
         logger.warning("Ollama omitted %d upgrade target(s) (attempt %d/%d): %s",
                        len(remaining), attempt, MAX_GROUPING_ATTEMPTS, sorted(remaining))
         if attempt >= MAX_GROUPING_ATTEMPTS:
-            raise GroupingValidationError(f"Ollama omitted upgrade targets: {sorted(remaining)}")
-        rest = await self._recommend_ecosystem(
-            ecosystem, remaining, attempt + 1,
-            "Previous output omitted packages. Group every supplied package.")
+            return GroupingRecommendations(groups=groups)
+        try:
+            rest = await self._recommend_ecosystem(
+                ecosystem, remaining, attempt + 1,
+                "Previous output omitted packages. Group every supplied package.")
+        except GroupingValidationError:
+            return GroupingRecommendations(groups=groups)
         return GroupingRecommendations(groups=[*groups, *rest.groups])
 
     async def _request_groups(self, ecosystem: str, names: list[str],
