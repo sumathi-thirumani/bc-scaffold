@@ -1,0 +1,1 @@
+"""Ollama client and configuration."""

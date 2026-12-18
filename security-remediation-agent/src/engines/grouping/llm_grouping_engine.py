@@ -1,7 +1,7 @@
 """LLM-assisted grouping used when a repository has no Renovate configuration."""
 import logging
 
-from ...agents.llm.grouping_recommendation_agent import GroupingRecommendationAgent
+from ...llm.grouping_recommendation_agent import GroupingRecommendationAgent
 from ...models.remediation_plan import RemeditionPackageBundle
 from ...models.security_package_triage import SecurityPackageTriage
 from .default_grouping_engine import DefaultGroupingEngine

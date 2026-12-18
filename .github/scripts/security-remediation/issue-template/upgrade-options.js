@@ -9,7 +9,7 @@ const COLUMN_DETAILS = [
   ['Advisory Fixes', 'Reported patched versions from the advisories; different ranges may require different fixes'],
   ['Parent / Upgrade Package', 'Direct dependency to upgrade; the vulnerable package itself for a direct upgrade'],
   ['Context', 'Dependency manifest or project file to which this upgrade recommendation applies'],
-  ['Parent Current', 'Currently declared or resolved version of the upgrade package'],
+  ['Parent Current', 'Currently resolved version, or explicitly labelled declared constraint for an optional update'],
   ['Fix Candidates', 'Up to two identified fixes for the upgrade package: the highest in its current major and the highest overall. Candidates may not fix every finding and are not necessarily verified.'],
   ['Parent Update Suggestion', 'Suggested parent version; it may be a major upgrade and is not necessarily a security fix or verified'],
   ['Parent Verified Version', 'Version that passed dependency resolution during verification; blank when not verified'],
@@ -59,8 +59,9 @@ function row(target, plan) {
     && (occurrence.introducers || []).some(introducer => (introducer.package || '').toLowerCase() === parent))
     .map(occurrence => occurrence.version).filter(Boolean))];
   if (parent === pkg.name.toLowerCase() && pkg.current_version && !versions.includes(pkg.current_version)) versions.unshift(pkg.current_version);
-  return `| ${cell(pkg.name)} | ${versions.length ? versions.map(cell).join(', ') : '—'} | ${fixes.length ? fixes.map(cell).join(', ') : 'N/A'} | \`${target.package}\`${target.prerelease_fallback ? ' (prerelease fallback)' : ''} | ${cell(target.manifest_path)} | ${cell(target.current_version)} | ${fixCandidates(target, pkg, fixes)} ` +
-    `| ${cell(target.compatible_version)} | ${cell(target.verification_status === 'SUCCESS' && typeof target.verified_version === 'string' && /^\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.-]+)?$/.test(target.verified_version) ? target.verified_version : null)} | ${cell(target.latest_available)} ` +
+  const current = target.is_update && target.declared_constraint ? `${cell(target.declared_constraint)} (declared)` : cell(target.current_version);
+  return `| ${cell(pkg.name)} | ${versions.length ? versions.map(cell).join(', ') : '—'} | ${fixes.length ? fixes.map(cell).join(', ') : 'N/A'} | \`${target.package}\`${target.prerelease_fallback ? ' (prerelease fallback)' : ''} | ${cell(target.manifest_path)} | ${current} | ${target.is_update ? 'N/A' : fixCandidates(target, pkg, fixes)} ` +
+    `| ${cell(target.is_update ? target.suggested_constraint || target.compatible_version : target.compatible_version)} | ${cell(target.verification_status === 'SUCCESS' && typeof target.verified_version === 'string' && /^\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.-]+)?$/.test(target.verified_version) ? target.verified_version : null)} | ${cell(target.latest_available)} ` +
     `| ${target.is_update ? 'Yes' : ''} | ${target.verification_status || '—'} |`;
 }
 

@@ -1,7 +1,7 @@
 """Group triaged findings into remediation bundles without losing their evidence."""
 import logging
 
-from ..agents.llm.grouping_recommendation_agent import GroupingRecommendationAgent
+from ..llm.grouping_recommendation_agent import GroupingRecommendationAgent
 from ..engines.grouping import (
     DefaultGroupingEngine, LlmGroupingEngine, RenovateGroupingEngine, UpgradeTargetBuilder,
 )

@@ -158,6 +158,8 @@ class SecurityPackageTriage:
     pull_request_metadata: list[PullRequestMetadata] = field(default_factory=list)
     notes: str = ""
     is_update: bool = False
+    declared_constraint: str = ""
+    suggested_constraint: str = ""
 
     def compatible_version(self, package: str) -> str:
         """Reviewed compatible version, else the recommendation's same-major default."""

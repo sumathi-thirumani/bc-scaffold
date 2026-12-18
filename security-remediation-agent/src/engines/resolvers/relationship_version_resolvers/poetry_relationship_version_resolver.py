@@ -9,6 +9,7 @@ declared package is reached. Fallback markers and extras are not evaluated.
 from __future__ import annotations
 
 import logging
+import os
 import re
 import shutil
 import subprocess
@@ -31,6 +32,7 @@ logger = logging.getLogger(__name__)
 # Names are only used for lookups, but invalid ones are still ignored.
 _PACKAGE_NAME = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$")
 MAX_PATHS_PER_TARGET = 200
+SETUP_TIMEOUT_SECONDS = 300
 
 
 def normalize(name: str) -> str:
@@ -113,9 +115,15 @@ class PoetryRelationshipVersionResolver:
         project_text: str,
         *,
         max_paths: int = MAX_PATHS_PER_TARGET,
+        python_version: str | None = None,
     ) -> None:
         if not lock_text or not project_text:
             raise ValueError("pyproject.toml and poetry.lock content are required")
+        self.python_version = (python_version if python_version is not None
+                               else os.environ.get("SECURITY_REMEDIATION_PROJECT_PYTHON", "")).strip()
+        self._environment: tuple[Path, str, dict[str, str]] | None = None
+        self._setup_error = ""
+        self._workdir: tempfile.TemporaryDirectory | None = None
         self.lock_text = lock_text
         self.project_text = project_text
         self.max_paths = max_paths
@@ -176,21 +184,46 @@ class PoetryRelationshipVersionResolver:
                     logger.warning('Poetry relationship lookup failed for %s; using lockfile: %s', target, exc)
                 self._results[key] = result
 
-    def _poetry_paths(self, target: str, target_key: str) -> list[list[dict[str, Any]]] | None:
-        executable = shutil.which('poetry')
-        if not executable:
-            return None
-        with tempfile.TemporaryDirectory(prefix='poetry_relationship_') as tmp:
-            root = Path(tmp)
+    def _setup_environment(self) -> tuple[Path, str, dict[str, str]]:
+        """Create one venv at the project Python with Poetry installed, reused for every lookup."""
+        if self._environment:
+            return self._environment
+        if self._setup_error:
+            raise ValueError(self._setup_error)
+        try:
+            uv = shutil.which('uv')
+            if not uv:
+                raise ValueError('uv is required to create the Poetry environment')
+            self._workdir = tempfile.TemporaryDirectory(prefix='poetry_relationship_')
+            root = Path(self._workdir.name)
             (root / 'pyproject.toml').write_text(self.project_text, encoding='utf-8')
             (root / 'poetry.lock').write_text(self.lock_text, encoding='utf-8')
-            result = subprocess.run(
-                [executable, 'show', target, '--tree', '--why', '--no-ansi', '--no-interaction'],
-                cwd=root, capture_output=True, text=True, encoding='utf-8', errors='replace',
-                timeout=60, env=minimal_subprocess_env({'POETRY_VIRTUALENVS_CREATE': 'true',
-                                                        'POETRY_VIRTUALENVS_IN_PROJECT': 'true',
-                                                        'POETRY_NO_INTERACTION': '1'}),
-            )
+            venv = root / '.venv'
+            bin_dir = venv / ('Scripts' if os.name == 'nt' else 'bin')
+            env = minimal_subprocess_env({'VIRTUAL_ENV': str(venv),
+                                          'PATH': f'{bin_dir}{os.pathsep}{os.environ.get("PATH", "")}',
+                                          'POETRY_NO_INTERACTION': '1'})
+            create = [uv, 'venv', str(venv)] + (['--python', self.python_version] if self.python_version else [])
+            python = bin_dir / ('python.exe' if os.name == 'nt' else 'python')
+            for command in (create, [uv, 'pip', 'install', '--python', str(python), 'poetry']):
+                done = subprocess.run(command, cwd=root, capture_output=True, text=True, encoding='utf-8',
+                                      errors='replace', timeout=SETUP_TIMEOUT_SECONDS, env=env)
+                if done.returncode:
+                    raise ValueError(f'{" ".join(command[:3])} exited {done.returncode}: {done.stderr.strip()[:500]}')
+            exe = bin_dir / ('poetry.exe' if os.name == 'nt' else 'poetry')
+            self._environment = (root, str(exe), env)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            self._setup_error = f'Poetry environment setup failed: {exc}'
+            raise ValueError(self._setup_error) from exc
+        return self._environment
+
+    def _poetry_paths(self, target: str, target_key: str) -> list[list[dict[str, Any]]] | None:
+        root, executable, env = self._setup_environment()
+        result = subprocess.run(
+            [executable, 'show', target, '--tree', '--why', '--no-ansi', '--no-interaction'],
+            cwd=root, capture_output=True, text=True, encoding='utf-8', errors='replace',
+            timeout=60, env=env,
+        )
         if result.returncode:
             raise ValueError(f'poetry show exited {result.returncode}: {result.stderr.strip()[:500]}')
         lines = result.stdout.strip().splitlines()

@@ -1,6 +1,17 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { buildUpgradeOptionsSection } = require('../issue-template/upgrade-options');
+const { buildAcceptanceCriteriaSection } = require('../issue-template/acceptance-criteria');
+
+test('optional updates show declared constraint and suggestion without a security fix', () => {
+  const plans = [{ package: { name: 'certifi' } }];
+  const targets = [{ package: 'certifi', affected_packages: ['certifi'], is_update: true,
+    declared_constraint: '>=2021.5.30', suggested_constraint: '>=2021.10.8',
+    minimum_fixed_version: '2021.10.8', verification_status: 'NOT VERIFIED' }];
+  const section = buildUpgradeOptionsSection(plans, targets);
+  assert.match(section, /`>=2021\.5\.30` \(declared\) \| N\/A \| `>=2021\.10\.8`/);
+  assert.match(buildAcceptanceCriteriaSection(plans, targets), /from `>=2021\.5\.30` to `>=2021\.10\.8`/);
+});
 
 test('shows each vulnerable package with its parent upgrade', () => {
   const plans = ['child-a', 'child-b'].map(name => ({ package: { name } }));

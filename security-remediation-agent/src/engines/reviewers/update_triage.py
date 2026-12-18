@@ -11,6 +11,8 @@ def add_update_triage(
     package: str,
     current: str,
     version: str,
+    declared_constraint: str = "",
+    suggested_constraint: str = "",
 ) -> None:
     """`in_manifest` selects the triages of the manifest; the update joins the first one's bundle."""
     for bundle in plan.remediation_plan_bundles:
@@ -28,5 +30,6 @@ def add_update_triage(
             current_version=current, ecosystem=anchor.ecosystem, manifest_path=anchor.manifest_path,
             package_upgrade_recommendations=[recommendation], is_update=True,
             compatible_versions={package: version},
+            declared_constraint=declared_constraint, suggested_constraint=suggested_constraint,
         ))
         return

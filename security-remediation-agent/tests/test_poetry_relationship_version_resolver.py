@@ -1,9 +1,12 @@
 from src.engines.package_relationship_resolver import PackageRelationshipResolver
+import pytest
 from src.engines.resolvers.relationship_version_resolvers import poetry_relationship_version_resolver as module
 from src.engines.resolvers.relationship_version_resolvers.poetry_relationship_version_resolver import (
     PoetryRelationshipVersionResolver,
     direct_declarations,
 )
+
+_real_setup_environment = PoetryRelationshipVersionResolver._setup_environment
 
 PROJECT = """
 [tool.poetry.dependencies]
@@ -37,6 +40,13 @@ urllib3 = ">=1.26,<3"
 name = "urllib3"
 version = "2.8.0"
 """
+
+
+@pytest.fixture(autouse=True)
+def no_poetry_environment(monkeypatch):
+    def unavailable(self):
+        raise ValueError('Poetry environment unavailable in test')
+    monkeypatch.setattr(PoetryRelationshipVersionResolver, '_setup_environment', unavailable)
 
 
 def resolver(**kwargs):
@@ -107,13 +117,12 @@ def test_path_limit_truncates():
     assert len(occurrence["paths"]) == 1
 
 
-def test_poetry_reverse_tree_is_used_when_valid(monkeypatch):
+def test_poetry_reverse_tree_is_used_when_valid(monkeypatch, tmp_path):
     from types import SimpleNamespace
-    monkeypatch.setattr(module.shutil, 'which', lambda _: 'poetry')
+    monkeypatch.setattr(PoetryRelationshipVersionResolver, '_setup_environment',
+                        lambda self: (tmp_path, 'poetry', {}))
     def run(command, **kwargs):
         assert command[1:5] == ['show', 'urllib3', '--tree', '--why']
-        assert kwargs['env']['POETRY_VIRTUALENVS_CREATE'] == 'true'
-        assert kwargs['env']['POETRY_VIRTUALENVS_IN_PROJECT'] == 'true'
         return SimpleNamespace(returncode=0, stdout='urllib3 2.8.0\n├── botocore >=1\n│   └── boto3 >=1\n└── requests >=1\n', stderr='')
     monkeypatch.setattr(module.subprocess, 'run', run)
     occurrence = resolver().resolve('urllib3')['occurrences'][0]
@@ -122,11 +131,30 @@ def test_poetry_reverse_tree_is_used_when_valid(monkeypatch):
         ['boto3', 'botocore', 'urllib3'], ['requests', 'urllib3']]
 
 
-def test_poetry_failure_falls_back_to_lockfile(monkeypatch):
+def test_poetry_failure_falls_back_to_lockfile(monkeypatch, tmp_path):
     from types import SimpleNamespace
-    monkeypatch.setattr(module.shutil, 'which', lambda _: 'poetry')
+    monkeypatch.setattr(PoetryRelationshipVersionResolver, '_setup_environment',
+                        lambda self: (tmp_path, 'poetry', {}))
     monkeypatch.setattr(module.subprocess, 'run', lambda *args, **kwargs:
                         SimpleNamespace(returncode=1, stdout='', stderr='Python version incompatible'))
     occurrence = resolver().resolve('urllib3')['occurrences'][0]
     assert 'markers not evaluated' in occurrence['resolution_scope']
     assert len(occurrence['paths']) == 2
+
+
+def test_poetry_environment_uses_platform_python_executable(monkeypatch):
+    import os
+    from types import SimpleNamespace
+    monkeypatch.setattr(PoetryRelationshipVersionResolver, '_setup_environment', _real_setup_environment)
+    commands = []
+    monkeypatch.setattr(module.shutil, 'which', lambda _: 'uv')
+    monkeypatch.setattr(module.subprocess, 'run', lambda command, **kwargs:
+                        (commands.append(command) or SimpleNamespace(returncode=0, stderr='')))
+    instance = resolver(python_version='3.10')
+    try:
+        instance._setup_environment()
+        assert commands[0][-2:] == ['--python', '3.10']
+        assert module.Path(commands[1][4]).name == ('python.exe' if os.name == 'nt' else 'python')
+    finally:
+        if instance._workdir:
+            instance._workdir.cleanup()

@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from src.agents.llm.grouping_recommendation_agent import GroupingRecommendationAgent, GroupingValidationError
+from src.llm.grouping_recommendation_agent import GroupingRecommendationAgent, GroupingValidationError
 
 
 class _FakeClient:

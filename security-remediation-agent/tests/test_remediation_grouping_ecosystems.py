@@ -184,7 +184,7 @@ def test_planner_fallback_groups_by_ecosystem_and_upgrade_type():
 import asyncio
 from types import SimpleNamespace
 
-from src.agents.llm.grouping_recommendation_agent import GroupingRecommendationAgent, GroupingRecommendations
+from src.llm.grouping_recommendation_agent import GroupingRecommendationAgent, GroupingRecommendations
 from src.agents.remediation_planner_agent import RemediationPlannerAgent
 from src.models.security_remediation_context import SecurityRemediationContext
 

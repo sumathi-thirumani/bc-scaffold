@@ -91,6 +91,14 @@ class UpgradeTargetBuilder:
             entries = group["entries"]
             target = {key: value for key, value in entries[0].items() if key not in {"qualifying_versions", "review_status", "allow_prerelease"}}
             target["is_update"] = group["is_update"]
+            declared = {p.declared_constraint for p in packages if p.is_update and p.manifest_path == key[1]
+                        and p.package.casefold() == key[2] and p.declared_constraint}
+            suggested = {p.suggested_constraint for p in packages if p.is_update and p.manifest_path == key[1]
+                         and p.package.casefold() == key[2] and p.suggested_constraint}
+            if len(declared) == 1:
+                target['declared_constraint'] = declared.pop()
+            if len(suggested) == 1:
+                target['suggested_constraint'] = suggested.pop()
             target["verification_status"] = (
                 None if not group["requires"] else "SUCCESS" if not group["unverified"]
                 else "FAILED" if group["real_failure"] else "NOT VERIFIED")
@@ -179,6 +187,8 @@ class UpgradeTargetBuilder:
                         if entry["review_status"] == "upgrade_found"}
             if len(reviewed) == 1 and all(entry["review_status"] == "upgrade_found" for entry in entries):
                 suggestion = next(iter(reviewed))
+                if group['is_update'] and not current_versions:
+                    target['compatible_version'] = suggestion
                 try:
                     if current_versions and all(Version(suggestion) > Version(current) for current in current_versions):
                         target["compatible_version"] = suggestion
