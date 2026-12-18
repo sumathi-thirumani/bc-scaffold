@@ -37,6 +37,29 @@ class PythonCompatibleVersionReviewer:
         self.additional_updates = additional_updates
 
     @staticmethod
+    def _declared_constraints(text):
+        data = tomllib.loads(text)
+        project = data.get('project', {})
+        requirements = list(project.get('dependencies', []))
+        for group in project.get('optional-dependencies', {}).values():
+            requirements.extend(group)
+        for group in data.get('dependency-groups', {}).values():
+            requirements.extend(group)
+        found = {}
+        for raw in requirements:
+            if not isinstance(raw, str):
+                continue
+            try:
+                requirement = Requirement(raw)
+            except InvalidRequirement:
+                continue
+            name = canonicalize_name(requirement.name)
+            value = str(requirement.specifier)
+            if value:
+                found.setdefault(name, set()).add(value)
+        return {name: next(iter(values)) for name, values in found.items() if len(values) == 1}
+
+    @staticmethod
     def _pinned_requirements(text, packages):
         selected = {}
         for line in text.splitlines():
@@ -259,9 +282,13 @@ class PythonCompatibleVersionReviewer:
                 candidates = await asyncio.to_thread(runner, text, None if self.additional_updates else names)
                 if self.additional_updates:
                     first = entries[0][1]
+                    constraints = self._declared_constraints(text) if is_uv and not is_poetry else {}
                     for name, version in sorted(candidates.items()):
                         if name not in names:
-                            add_update_triage(plan, lambda t: t is first, name, "", version)
+                            declared = constraints.get(name, '')
+                            specs = list(Requirement(f'{name}{declared}').specifier) if declared else []
+                            suggested = f'{specs[0].operator}{version}' if len(specs) == 1 and specs[0].operator in {'==', '>=', '~='} else ''
+                            add_update_triage(plan, lambda t: t is first, name, "", version, declared, suggested)
                 for recommendation, triage in entries:
                     name = canonicalize_name(recommendation.package)
                     candidate = candidates.get(name)

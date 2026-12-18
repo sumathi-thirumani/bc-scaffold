@@ -69,3 +69,12 @@ def test_llm_enabled_defaults_off_and_reads_environment():
     assert load({"GITHUB_TOKEN": "t", "SECURITY_REMEDIATION_LLM_ENABLED": "true"}, owner="o", repo="r").llm_enabled is True
     assert load({"GITHUB_TOKEN": "t", "SECURITY_REMEDIATION_LLM_ENABLED": "true"},
                 owner="o", repo="r", llm_enabled="false").llm_enabled is False
+
+
+def test_verification_suggestions_can_be_disabled_independently():
+    env = {"GITHUB_TOKEN": "t", "SECURITY_REMEDIATION_LLM_ENABLED": "true",
+           "SECURITY_REMEDIATION_LLM_VERIFICATION_SUGGESTIONS_ENABLED": "false"}
+    config = load(env, owner="o", repo="r")
+    assert config.llm_enabled is True
+    assert config.llm_verification_suggestions_enabled is False
+    assert load(env, owner="o", repo="r", llm_verification_suggestions_enabled=True).llm_verification_suggestions_enabled is True

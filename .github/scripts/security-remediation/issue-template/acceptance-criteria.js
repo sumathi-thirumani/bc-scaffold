@@ -39,7 +39,9 @@ function targetCriteria(plans, bundleTargets) {
       section += `- [ ] Investigate a common upgrade for \`${target.package}\`${context} addressing ${findings}; proposed minimums are ${[...target.required].map(v => `\`${v}\``).join(', ')}. Verify a shared version before upgrading.\n`;
     } else {
       const details = target.is_update ? '' : ` ${versionDetails(target.compatible_version, target.highest_fixed_version, target.latest_available)}`;
-      section += `- [ ] ${target.is_update ? 'Optional update:' : 'Upgrade'} \`${target.package}\`${context} from \`${target.current_version || 'unknown'}\` to \`${target.minimum_fixed_version}\`${details}.\n`;
+      const current = target.is_update && target.declared_constraint ? target.declared_constraint : target.current_version || 'unknown';
+      const destination = target.is_update && target.suggested_constraint ? target.suggested_constraint : target.minimum_fixed_version;
+      section += `- [ ] ${target.is_update ? 'Optional update:' : 'Upgrade'} \`${target.package}\`${context} from \`${current}\` to \`${destination}\`${details}.\n`;
       if (findings && !target.is_update) section += `\n  > ℹ️ **Addresses:** ${findings}.\n\n`;
     }
   }

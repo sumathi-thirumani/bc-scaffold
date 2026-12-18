@@ -11,8 +11,8 @@ from logging.handlers import RotatingFileHandler
 from typing import Any
 
 from src.agents.artifact_collector_agent import ArtifactCollectorAgent
-from src.agents.llm.compatibility_advisor_agent import CompatibilityAdvisorAgent
-from src.agents.llm.grouping_recommendation_agent import GroupingRecommendationAgent
+from src.llm.grouping_recommendation_agent import GroupingRecommendationAgent
+from src.llm.verification_suggestion import VerificationSuggestionAgent
 from src.agents.remediation_planner_agent import RemediationPlannerAgent
 from src.agents.vulnerability_collector_agent import VulnerabilityCollectorAgent
 from src.agents.vulnerability_triage_agent import VulnerabilityTriageAgent
@@ -91,8 +91,6 @@ async def async_main() -> None:
                         help="Verify proposed upgrades (env: SECURITY_REMEDIATION_VERIFICATION_ENABLED).")
     parser.add_argument("--llm-enabled", choices=["true", "false"],
                         help="Group with an Ollama model when there is no Renovate config (env: SECURITY_REMEDIATION_LLM_ENABLED).")
-    parser.add_argument("--advice-statuses",
-                        help="Verification statuses to get LLM compatibility advice, e.g. \"FAILED,NOT VERIFIED\" (env: SECURITY_REMEDIATION_ADVICE_STATUSES).")
     parser.add_argument("--artifact-output", choices=["true", "false"],
                         help="Write remediation-plan.json and renovate.json5 (env: SECURITY_REMEDIATION_ARTIFACT_OUTPUT).")
     args = parser.parse_args(normalize_duplicated_invocation(sys.argv[1:]))
@@ -105,7 +103,6 @@ async def async_main() -> None:
             ref=args.ref,
             verification_enabled=args.verification_enabled,
             llm_enabled=args.llm_enabled,
-            advice_statuses=args.advice_statuses,
             artifact_output=args.artifact_output,
         )
     except ConfigError as exc:
@@ -117,13 +114,13 @@ async def async_main() -> None:
     # One ManifestTool (and cache) shared by every stage of the run.
     manifest_tool = ManifestTool(cache=SecurityRemediationCache())
     grouping_agent = None
-    advisor_agent = None
+    suggestion_agent = None
     if config.llm_enabled:
         try:
             if config.llm_grouping_enabled:
                 grouping_agent = GroupingRecommendationAgent()
-            if config.llm_verification_advice_enabled:
-                advisor_agent = CompatibilityAdvisorAgent(manifest_tool=manifest_tool)
+            if config.llm_verification_suggestions_enabled:
+                suggestion_agent = VerificationSuggestionAgent()
         except RuntimeError as exc:
             logging.getLogger(__name__).warning("LLM features unavailable; using defaults: %s", exc)
     orchestrator = SecurityOrchestrator(
@@ -134,8 +131,7 @@ async def async_main() -> None:
             grouping_recommendation_agent=grouping_agent,
         ),
         artifactCollectorAgent=ArtifactCollectorAgent(manifest_tool=manifest_tool),
-        compatibilityAdvisorAgent=advisor_agent,
-        advice_statuses=config.advice_statuses,
+        verificationSuggestionAgent=suggestion_agent,
         ecosystems=config.ecosystems,
         verification_enabled=config.verification_enabled,
         additional_updates=True,

@@ -3,6 +3,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 from src.engines.reviewers.pip_compatible_version_reviewer import PythonCompatibleVersionReviewer
+from src.engines.grouping.upgrade_target_builder import UpgradeTargetBuilder
+from src.models.security_package_triage import SecurityPackageTriage, PackageUpgradeRecommendation
 
 
 def test_python_review_uses_requirements_txt_when_input_is_missing(monkeypatch):
@@ -21,3 +23,22 @@ def test_python_review_uses_requirements_txt_when_input_is_missing(monkeypatch):
     assert [call.args[2] for call in manifest.get.await_args_list] == ['api/requirements.in', 'api/requirements.txt']
     assert triage.compatible_versions == {'Django': '4.2.26'}
     assert recommendation.compatible_review_status == 'upgrade_found'
+
+
+def test_optional_pyproject_update_preserves_declared_constraint(monkeypatch):
+    text = '[project]\ndependencies=["certifi>=2021.5.30", "django==4.2.0"]\n'
+    manifest = SimpleNamespace(get=AsyncMock(return_value=text))
+    triage = SecurityPackageTriage(package='django', ecosystem='pip', manifest_path='pyproject.toml',
+        vulnerablility_version_range='', vulnerablility_fixed_version='',
+        package_upgrade_recommendations=[PackageUpgradeRecommendation(package='django', from_version='4.2.0')])
+    bundle = SimpleNamespace(packages=[triage])
+    plan = SimpleNamespace(remediation_plan_bundles=[bundle])
+    monkeypatch.setattr(PythonCompatibleVersionReviewer, '_run_uv_upsync', staticmethod(lambda text, names: {'certifi': '2021.10.8'}))
+    asyncio.run(PythonCompatibleVersionReviewer(manifest, additional_updates=True).review(plan, {'owner': 'o', 'repo': 'r'}))
+    optional = bundle.packages[1]
+    assert optional.current_version == ''
+    assert optional.declared_constraint == '>=2021.5.30'
+    assert optional.suggested_constraint == '>=2021.10.8'
+    [target] = UpgradeTargetBuilder.build([optional])
+    assert target['declared_constraint'] == '>=2021.5.30'
+    assert target['suggested_constraint'] == '>=2021.10.8'

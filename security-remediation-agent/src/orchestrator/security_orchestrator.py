@@ -1,6 +1,6 @@
 import logging
 
-from ..agents.llm.grouping_recommendation_agent import GroupingRecommendationAgent
+from ..llm.grouping_recommendation_agent import GroupingRecommendationAgent
 from ..agents.remediation_artifact_agent import RemediationArtifactAgent
 from ..agents.remediation_verification_agent import RemediationVerificationAgent
 from ..agents.artifact_collector_agent import ArtifactCollectorAgent
@@ -35,8 +35,7 @@ class SecurityOrchestrator:
         additional_updates: bool = True,
         artifact_output: bool = True,
         groupingRecommendationAgent=None,
-        compatibilityAdvisorAgent=None,
-        advice_statuses=frozenset({"FAILED", "NOT VERIFIED"}),
+        verificationSuggestionAgent=None,
     ) -> None:
         self.ecosystems = frozenset(e.lower() for e in ecosystems) if ecosystems else None
         self.verification_enabled = verification_enabled
@@ -44,8 +43,7 @@ class SecurityOrchestrator:
         self.triager = vulnerabilityTriageAgent
         self.remediation_planner = remediationPlanningAgent
         self.grouping_recommender = groupingRecommendationAgent
-        self.compatibility_advisor = compatibilityAdvisorAgent
-        self.advice_statuses = frozenset(advice_statuses)
+        self.verification_suggester = verificationSuggestionAgent
         
         # Share one ManifestTool per run: prefer the triager's so the collector's
         # prefetch warms the cache the resolvers read from.
@@ -118,9 +116,8 @@ class SecurityOrchestrator:
         else:
             logger.info("Remediation verification disabled by configuration")
         self.remediation_planner.populate_upgrade_targets(remediation_plan)
-        if self.compatibility_advisor is not None:
-            await self.compatibility_advisor.advise(
-                remediation_plan, repo, ref=artifacts.ref, statuses=self.advice_statuses)
+        if self.verification_enabled and self.verification_suggester is not None:
+            await self.verification_suggester.advise(remediation_plan)
         await self._report(remediation_plan, repo, artifacts.ref)
         for bundle in remediation_plan.remediation_plan_bundles:
             logger.info("Remediation bundle: %s--%s", bundle.ecosystem, bundle.groupName)

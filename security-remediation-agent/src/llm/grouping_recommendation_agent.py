@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .ollama.ollama_client import OllamaClient
 from .ollama.ollama_context_config import OllamaContextConfig
 
-from ...models.security_package_triage import SecurityPackageTriage
+from ..models.security_package_triage import SecurityPackageTriage
 
 logger = logging.getLogger(__name__)
 

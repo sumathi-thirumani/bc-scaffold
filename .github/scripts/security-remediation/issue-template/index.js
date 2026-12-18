@@ -24,6 +24,10 @@ function buildIssueBody({
     : buildPackageSummarySection(ecosystem, group.plans);
   body += buildUpgradeOptionsSection(group.plans, sourceBundle?.upgrade_targets);
   body += buildAcceptanceCriteriaSection(group.plans, sourceBundle?.upgrade_targets);
+  if (sourceBundle?.ai_suggestion) {
+    const suggestion = String(sourceBundle.ai_suggestion).replace(/\r?\n/g, '\n> ');
+    body += `\n## AI suggestion (informational)\n\n> ${suggestion}\n\nThis suggestion has not been verified.\n\n`;
+  }
   body += buildRemediationPRsSection(ecosystem, categoryMap, groupPlansSet, groupPRs);
   body += buildReconciliationNotesSection(ecosystem, remediationPlan.reconciliation_info);
   if (!compact) body += buildCategoryDetailSections(ecosystem, categoryMap, groupPlansSet, groupPRs);

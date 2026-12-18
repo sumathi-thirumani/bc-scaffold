@@ -22,6 +22,8 @@ def _install_assets(monkeypatch, project_assets):
     def run(command, **kwargs):
         if command[1] == "--version":
             return subprocess.CompletedProcess(command, 0, stdout="10.0.100", stderr="")
+        if command[1:3] == ["package", "list"]:
+            return subprocess.CompletedProcess(command, 0, stdout='{"projects": []}', stderr="")
         if command[1] != "restore":
             raise AssertionError(f"Unexpected command: {command}")
         project_path = command[2]

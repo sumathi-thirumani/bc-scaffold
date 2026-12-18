@@ -2,6 +2,7 @@
 import json
 import re
 import shutil
+import subprocess
 
 import tomlkit
 from packaging.version import InvalidVersion, Version
@@ -117,11 +118,26 @@ class PythonVerificationEngine(VerificationEngine):
         env = {'POETRY_VIRTUALENVS_CREATE': 'true', 'POETRY_VIRTUALENVS_IN_PROJECT': 'true',
                'POETRY_NO_INTERACTION': '1'}
         if self._python_version:
-            interpreter = shutil.which(f'python{self._python_version}')
-            if not interpreter:
-                raise UnsupportedVerification(f'Python {self._python_version} interpreter is unavailable for Poetry')
+            interpreter = self._find_interpreter(self._python_version, manifest.parent)
             run(['poetry', 'env', 'use', interpreter, '--no-interaction', '--no-ansi'], manifest.parent, env)
         run(['poetry', 'update', *sorted(pins), '--dry-run', '--no-interaction', '--no-ansi'], manifest.parent, env)
+
+    @staticmethod
+    def _find_interpreter(version, cwd):
+        """Locate the requested Python on PATH, else through uv, downloading it once if needed."""
+        interpreter = shutil.which(f'python{version}')
+        if interpreter:
+            return interpreter
+        if not shutil.which('uv'):
+            raise UnsupportedVerification(f'Python {version} interpreter is unavailable for Poetry')
+        for attempt in range(2):
+            found = subprocess.run(['uv', 'python', 'find', version], cwd=cwd, capture_output=True, text=True,
+                                   encoding='utf-8', errors='replace', timeout=60)
+            if found.returncode == 0 and found.stdout.strip():
+                return found.stdout.strip().splitlines()[0]
+            if attempt == 0:
+                run(['uv', 'python', 'install', version], cwd)
+        raise UnsupportedVerification(f'Python {version} interpreter is unavailable for Poetry')
 
     @staticmethod
     def _pin_pyproject(path, data, upgrades):
