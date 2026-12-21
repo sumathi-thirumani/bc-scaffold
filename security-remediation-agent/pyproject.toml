@@ -68,6 +68,9 @@ py-modules = ["main"]
 [tool.setuptools.packages.find]
 include = ["src*"]
 
+[tool.setuptools.package-data]
+"src.llm" = ["prompts/*.md", "prompts/skills/*.md"]
+
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"

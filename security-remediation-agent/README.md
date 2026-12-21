@@ -94,6 +94,21 @@ The CLI also accepts a GitHub repository URL for `--repo`. Logs go to stderr; th
 
 CLI values override environment settings. With artifact output enabled, files are written in the **current working directory**. Run from a directory where generating or replacing `renovate.json5` and `remediation-plan.json` is intended. The Renovate output is generated from the target repository's configuration; it is not a merge with an arbitrary local file of the same name. JSON output on stdout is returned even when file output is disabled.
 
+### LLM prompts and skills
+
+The optional Ollama features read their system prompts from `src/llm/prompts/<task>.md`: `grouping.md` for package grouping and `verification_suggestion.md` for failed-verification suggestions. Skills are Markdown files in `src/llm/prompts/skills/` with front-matter naming the tasks they apply to and, optionally, the ecosystems:
+
+```markdown
+---
+name: npm-peer-conflicts
+applies_to: verification_suggestion
+ecosystems: npm, yarn
+---
+Guidance appended to the base prompt.
+```
+
+Matching skills are appended after the base prompt in file-name order. Files without `applies_to` or a body are skipped with a warning. Both folders are packaged with the agent.
+
 ## Outputs and downstream use
 
 | Output | Contents | Consumer |
@@ -130,6 +145,7 @@ See [verification details](src/engines/remediation_verification/README.md) for t
 | `src/engines/resolvers/` | Dependency relationships, PR version extraction, upgrade recommendations |
 | `src/engines/reviewers/` | Ecosystem-specific compatible candidate collection |
 | `src/engines/remediation_verification/` | Disposable snapshots and joint dependency resolution |
+| `src/llm/` | Optional Ollama grouping and verification suggestions; prompts and skills in `src/llm/prompts/` |
 | `src/models/` | Findings, triage evidence, recommendations, bundles, and summary models |
 | `tests/` | Unit tests and mocked pipeline integration tests |
 
