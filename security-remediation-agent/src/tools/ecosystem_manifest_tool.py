@@ -175,7 +175,7 @@ class ManifestTool:
             else path.with_name("package-lock.json")
         return path.with_name("package.json").as_posix(), lock.as_posix()
 
-    UNPARSED_LOCKFILES = frozenset({"pnpm-lock.yaml", "Pipfile.lock", "uv.lock"})
+    UNPARSED_LOCKFILES = frozenset({"pnpm-lock.yaml", "Pipfile.lock"})
 
     @classmethod
     def relationship_resolver_kind(cls, ecosystem: str, lock_path: str | None) -> str | None:
@@ -183,6 +183,8 @@ class ManifestTool:
             return None
         name = PurePosixPath(lock_path).name
         ecosystem = (ecosystem or "").lower()
+        if name == 'uv.lock' and ecosystem in PIP_ECOSYSTEMS:
+            return 'uv'
         if name in cls.UNPARSED_LOCKFILES:
             return None
         if name == "poetry.lock" and ecosystem in PIP_ECOSYSTEMS | POETRY_ECOSYSTEMS:

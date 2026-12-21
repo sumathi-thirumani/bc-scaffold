@@ -18,6 +18,7 @@ from .resolvers.relationship_version_resolvers.poetry_relationship_version_resol
 from .resolvers.relationship_version_resolvers.yarn_relationship_version_resolver import (
     YarnRelationshipVersionResolver,
 )
+from .resolvers.relationship_version_resolvers.uv_relationship_version_resolver import UvRelationshipVersionResolver
 
 RelationshipResolver: TypeAlias = (
     NpmRelationshipVersionResolver
@@ -25,6 +26,7 @@ RelationshipResolver: TypeAlias = (
     | PipRelationshipVersionResolver
     | PoetryRelationshipVersionResolver
     | YarnRelationshipVersionResolver
+    | UvRelationshipVersionResolver
 )
 
 
@@ -44,6 +46,10 @@ class RelationshipResolverFactory:
         source_text: str | None = None,
     ) -> RelationshipResolver:
         normalized_ecosystem = ecosystem.lower()
+        if normalized_ecosystem == 'uv':
+            if lock_text is None:
+                raise ValueError('lock_text is required for the uv ecosystem')
+            return UvRelationshipVersionResolver(lock_text)
         if normalized_ecosystem in {"npm", "npm_and_yarn"}:
             if project_text is None:
                 raise ValueError("project_text (package.json) is required for the npm ecosystem")

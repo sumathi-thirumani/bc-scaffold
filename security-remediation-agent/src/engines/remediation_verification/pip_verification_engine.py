@@ -1,5 +1,6 @@
 """Python (pip/uv) resolution-only verification through `uv pip compile`."""
 import json
+import fnmatch
 import re
 import shutil
 import subprocess
@@ -32,8 +33,19 @@ class PythonVerificationEngine(VerificationEngine):
         if self._python_version and not re.fullmatch(r'\d+\.\d+(?:\.\d+)?', self._python_version):
             raise UnsupportedVerification('Detected project Python must be a numeric major.minor version')
         data = tomlkit.parse(manifest_file.content) if manifest_file.path.endswith('pyproject.toml') else {}
+        self._native_uv = bool(manifest_file.lock_path and manifest_file.lock_path.endswith('uv.lock'))
+        if self._native_uv and manifest_file.unsupported_reason:
+            raise UnsupportedVerification(manifest_file.unsupported_reason)
+        if self._native_uv and manifest_file.lock_content is None:
+            raise UnsupportedVerification('Native uv verification requires uv.lock')
+        self._uv_lock_path = manifest_file.lock_path
         self._poetry_project = bool(data.get('tool', {}).get('poetry', {}).get('dependencies'))
-        if self._poetry_project:
+        if self._native_uv:
+            manifest_file.verification_note = ('Verification uses uv lock --dry-run with exact candidate constraints '
+                'and existing declarations in a temporary workspace. Dependencies are not installed; '
+                'resolution does not verify the application build or runtime. uv lock resolves for the project Python range; '
+                'the configured interpreter does not restrict that range.')
+        elif self._poetry_project:
             if not manifest_file.lock_path or manifest_file.lock_content is None:
                 raise UnsupportedVerification('Poetry dry-run verification requires poetry.lock')
             manifest_file.verification_note = ('Verification uses poetry update --dry-run with exact candidate pins; '
@@ -42,7 +54,7 @@ class PythonVerificationEngine(VerificationEngine):
             manifest_file.verification_note = (f'uv verification targets Python {self._python_version} '
                                                'from the workflow python_version input; '
                                                'this may not match the deployed runtime.')
-        if manifest_file.path.endswith('pyproject.toml') and not self._poetry_project:
+        if manifest_file.path.endswith('pyproject.toml') and not self._poetry_project and not self._native_uv:
             detail = (
                 "Verification uses uv resolution of static project dependencies; poetry.lock is not used. "
                 "Resolution uses the runner platform and does not verify a Poetry lock."
@@ -56,6 +68,9 @@ class PythonVerificationEngine(VerificationEngine):
         if len(targets) != 1:
             raise UnsupportedVerification("Multiple Python manifests require an explicit shared resolution input")
         manifest, upgrades = next(iter(targets.items()))
+        if getattr(self, '_native_uv', False):
+            self._run_uv_lock_dry_run(snapshot, upgrades)
+            return
         if manifest.name == 'pyproject.toml' and getattr(self, '_poetry_project', False):
             self._run_poetry_dry_run(snapshot / manifest, upgrades)
             return
@@ -81,6 +96,63 @@ class PythonVerificationEngine(VerificationEngine):
         for name, version in upgrades.items():
             if resolved.get(canonicalize_name(name)) != version:
                 raise ValueError(f"Resolved graph does not contain the requested {name}=={version}")
+
+    def _run_uv_lock_dry_run(self, snapshot, upgrades):
+        import tomllib
+        lock = snapshot / self._uv_lock_path
+        root = lock.parent
+        manifest = root / 'pyproject.toml'
+        if not manifest.exists() or not lock.exists():
+            raise UnsupportedVerification('Native uv verification requires the workspace root manifest and lockfile')
+        declared = set()
+        root_data = tomllib.loads(manifest.read_text(encoding='utf-8'))
+        workspace = root_data.get('tool', {}).get('uv', {}).get('workspace', {})
+        paths = {manifest}
+        for pattern in workspace.get('members', []):
+            for member in root.glob(pattern):
+                relative = member.relative_to(root).as_posix()
+                if any(fnmatch.fnmatchcase(relative, excluded) for excluded in workspace.get('exclude', [])):
+                    continue
+                candidate = member / 'pyproject.toml'
+                if candidate.is_file():
+                    paths.add(candidate)
+        for path in paths:
+            data = tomllib.loads(path.read_text(encoding='utf-8'))
+            sources = data.get('tool', {}).get('uv', {}).get('sources', {})
+            for value in sources.values():
+                for source in value if isinstance(value, list) else [value]:
+                    if isinstance(source, dict) and any(key in source for key in ('path', 'git', 'url')):
+                        raise UnsupportedVerification('uv path, git and URL sources require a complete source snapshot')
+            project = data.get('project', {})
+            groups = [project.get('dependencies', [])]
+            groups.extend(project.get('optional-dependencies', {}).values())
+            groups.extend(data.get('dependency-groups', {}).values())
+            for group in groups:
+                for raw in group:
+                    if isinstance(raw, str):
+                        try:
+                            declared.add(canonicalize_name(Requirement(raw).name))
+                        except InvalidRequirement as exc:
+                            raise UnsupportedVerification(f'Invalid uv dependency declaration: {raw}') from exc
+        pins = {canonicalize_name(name): version for name, version in upgrades.items()}
+        if set(pins) - declared:
+            raise UnsupportedVerification('uv candidates must be declared in a workspace manifest: ' + ', '.join(sorted(set(pins) - declared)))
+        document = tomlkit.parse(manifest.read_text(encoding='utf-8'))
+        tool = document.setdefault('tool', tomlkit.table())
+        uv = tool.setdefault('uv', tomlkit.table())
+        constraints = list(uv.get('constraint-dependencies', []))
+        for name, version in pins.items():
+            try:
+                Version(version)
+            except InvalidVersion as exc:
+                raise UnsupportedVerification(f'Invalid uv candidate version: {version}') from exc
+            constraints.append(f'{name}=={version}')
+        uv['constraint-dependencies'] = tomlkit.item(constraints)
+        manifest.write_text(tomlkit.dumps(document), encoding='utf-8')
+        command = ['uv', 'lock', '--dry-run', '--no-build']
+        if self._python_version:
+            command.extend(['--python', self._python_version])
+        run(command, root)
 
     def _run_poetry_dry_run(self, manifest, upgrades):
         document = tomlkit.parse(manifest.read_text(encoding='utf-8'))

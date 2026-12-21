@@ -121,7 +121,7 @@ class RemediationVerificationAgent:
         if content is None:
             return None
         lock_path = ManifestTool.lockfile_path(ecosystem, manifest_path)
-        if declaration.endswith('pyproject.toml') and ecosystem.lower() in PIP_ECOSYSTEMS | {'poetry'}:
+        if declaration.endswith('pyproject.toml') and ecosystem.lower() in PIP_ECOSYSTEMS | {'poetry'} and not (manifest_path or '').endswith('uv.lock'):
             lock_path = str(PurePosixPath(declaration).with_name('poetry.lock'))
         is_node = ecosystem.lower() in {"npm", "npm_and_yarn", "yarn"}
         manager = json.loads(content).get("packageManager", "") if is_node else ""
@@ -129,6 +129,22 @@ class RemediationVerificationAgent:
             lock_path = str(PurePosixPath(declaration).with_name("yarn.lock"))
         lock_content = await self.manifest_tool.get(owner, name, lock_path, ref) if lock_path else None
         manifest = ManifestFile(declaration, content, lock_path, lock_content)
+        if lock_path and lock_path.endswith('uv.lock') and lock_content is not None:
+            # Native uv workspace resolution needs the workspace manifests at the same ref.
+            try:
+                entries = await self.manifest_tool.repository_tree(owner, name, ref)
+                root = PurePosixPath(lock_path).parent
+                paths = [entry['path'] for entry in entries
+                         if PurePosixPath(entry['path']).name in {'pyproject.toml', 'uv.toml'}
+                         and PurePosixPath(entry['path']).is_relative_to(root)
+                         and entry['path'] != declaration]
+                contents = await asyncio.gather(*(self.manifest_tool.get(owner, name, path, ref) for path in paths))
+                if any(value is None for value in contents):
+                    manifest.unsupported_reason = 'Native uv verification requires all workspace configuration files'
+                else:
+                    manifest.support_files = dict(zip(paths, contents, strict=True))
+            except (OSError, ValueError, KeyError) as exc:
+                manifest.unsupported_reason = f'Cannot collect uv workspace configuration: {exc}'
         if is_node and (manager.startswith("yarn@") or (lock_path or "").endswith("yarn.lock")):
             # Configuration and ancestor workspaces cannot be silently omitted.
             for directory in reversed(PurePosixPath(declaration).parents):

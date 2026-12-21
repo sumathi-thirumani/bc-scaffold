@@ -59,6 +59,12 @@ function row(target, plan) {
     && (occurrence.introducers || []).some(introducer => (introducer.package || '').toLowerCase() === parent))
     .map(occurrence => occurrence.version).filter(Boolean))];
   if (parent === pkg.name.toLowerCase() && pkg.current_version && !versions.includes(pkg.current_version)) versions.unshift(pkg.current_version);
+  if (parent === 'not identified') {
+    for (const occurrence of pkg.dependency_occurrences || []) {
+      if ((!target.manifest_path || !occurrence.manifest_path || occurrence.manifest_path === target.manifest_path)
+          && occurrence.version && !versions.includes(occurrence.version)) versions.push(occurrence.version);
+    }
+  }
   const current = target.is_update && target.declared_constraint ? `${cell(target.declared_constraint)} (declared)` : cell(target.current_version);
   return `| ${cell(pkg.name)} | ${versions.length ? versions.map(cell).join(', ') : '—'} | ${fixes.length ? fixes.map(cell).join(', ') : 'N/A'} | \`${target.package}\`${target.prerelease_fallback ? ' (prerelease fallback)' : ''} | ${cell(target.manifest_path)} | ${current} | ${target.is_update ? 'N/A' : fixCandidates(target, pkg, fixes)} ` +
     `| ${cell(target.is_update ? target.suggested_constraint || target.compatible_version : target.compatible_version)} | ${cell(target.verification_status === 'SUCCESS' && typeof target.verified_version === 'string' && /^\d+(?:\.\d+)+(?:[-+][0-9A-Za-z.-]+)?$/.test(target.verified_version) ? target.verified_version : null)} | ${cell(target.latest_available)} ` +

@@ -44,6 +44,7 @@ class ManifestFile:
     unsupported_reason: str | None = None
     comparison_candidates: dict[str, list[str]] = field(default_factory=dict)
     comparison_results: dict[str, list[dict]] = field(default_factory=dict)
+    support_files: dict[str, str] = field(default_factory=dict)
 
 
 def run(args, cwd, extra_env=None):
@@ -259,6 +260,8 @@ class VerificationEngine(ABC):
             self._write(root, manifest_file.path, manifest_file.content)
             if manifest_file.lock_path and manifest_file.lock_content is not None:
                 self._write(root, manifest_file.lock_path, manifest_file.lock_content)
+            for path, content in manifest_file.support_files.items():
+                self._write(root, path, content)
             self.run_resolver(root, manifest.parent, {manifest: pins})
 
     @staticmethod
