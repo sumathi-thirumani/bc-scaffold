@@ -46,6 +46,7 @@ runs:
       id: plan
       shell: bash
       env:
+        PYTHON_VERSION: ${{ inputs.python_version }}
         NODE_VERSION: ${{ inputs.node_version }}
         DOTNET_VERSION: ${{ inputs.dotnet_version }}
         # Used when nothing is supplied or discoverable.
@@ -138,6 +139,8 @@ runs:
         PYTHON_MODE: ${{ steps.plan.outputs.python_mode }}
         PYTHON_FILE_VERSION: ${{ steps.setup-python.outputs.python-version }}
         DOTNET_MODE: ${{ steps.plan.outputs.dotnet_mode }}
+        NODE_FILE: ${{ steps.plan.outputs.node_file }}
+        DOTNET_FILE: ${{ steps.plan.outputs.dotnet_file }}
         DEFAULT_PYTHON_VERSION: '3.12'
         DEFAULT_YARN_VERSION: '1.22.22'
       run: |
@@ -188,6 +191,24 @@ runs:
           fi
         fi
 
+        # What the project itself declares (constraint or pin), independent of the version used.
+        python_declared=''
+        if [ -f .python-version ]; then python_declared=$(head -n1 .python-version | tr -d '[:space:]')
+        elif [ -f pyproject.toml ]; then
+          python_declared=$(sed -nE 's/^[[:space:]]*(requires-python|python)[[:space:]]*=[[:space:]]*"([^"]+)".*/\2/p' pyproject.toml | head -n1)
+        fi
+        node_declared=''
+        case "$NODE_FILE" in
+          package.json) node_declared=$(jq -r '.engines.node // .volta.node // empty' package.json) ;;
+          .tool-versions) node_declared=$(awk '$1=="nodejs"||$1=="node"{print $2; exit}' .tool-versions) ;;
+          '') ;;
+          *) node_declared=$(head -n1 "$NODE_FILE" | tr -d '[:space:]') ;;
+        esac
+        dotnet_declared=''
+        [ -z "$DOTNET_FILE" ] || dotnet_declared=$(jq -r '.sdk.version // empty' "$DOTNET_FILE" 2>/dev/null || true)
+        yarn_declared=''
+        [ ! -f package.json ] || yarn_declared=$(jq -r '(.packageManager // "") | select(startswith("yarn@")) | sub("^yarn@";"") | sub("\\+.*$";"")' package.json 2>/dev/null || true)
+
         check() {
           local label="$1" value="$2" pattern="$3" key="$4"
           if [ -z "$value" ]; then
@@ -211,19 +232,20 @@ runs:
           echo "yarn_version=$yarn_version"
         } >> "$GITHUB_OUTPUT"
 
-        row() { # label, version, status
-          if [ -z "$2" ]; then echo "| $1 | Unknown | Unresolved |"; else echo "| $1 | $2 | $3 |"; fi
+        row() { # label, detected, version used, status
+          local det="${2:--}"; det="${det//|/\\|}"
+          if [ -z "$3" ]; then echo "| $1 | $det | Unknown | Unresolved |"; else echo "| $1 | $det | $3 | $4 |"; fi
         }
         {
           echo "### Environment Discovery Summary"
           echo
-          echo "| Runtime | Version | Status |"
-          echo "|---|---|---|"
-          row Python "$python_version" "${status[python]}"
-          row Node.js "$node_version" "${status[node]}"
-          row Yarn "$yarn_version" "${status[yarn]}"
-          row .NET "$dotnet_version" "${status[dotnet]}"
-          [ -z "$dotnet_tfm" ] || echo "| .NET target framework | $dotnet_tfm | Detected |"
+          echo "| Runtime | Detected | Version used | Status |"
+          echo "|---|---|---|---|"
+          row Python "$python_declared" "$python_version" "${status[python]}"
+          row Node.js "$node_declared" "$node_version" "${status[node]}"
+          row Yarn "$yarn_declared" "$yarn_version" "${status[yarn]}"
+          row .NET "$dotnet_declared" "$dotnet_version" "${status[dotnet]}"
+          [ -z "$dotnet_tfm" ] || echo "| .NET target framework | $dotnet_tfm | $dotnet_tfm | Detected |"
           if [ -z "$python_version$node_version$dotnet_version" ]; then
             echo
             echo "Workflow continuing with warnings."
