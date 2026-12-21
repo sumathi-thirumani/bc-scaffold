@@ -1,25 +1,27 @@
 name: Discover ecosystems
 description: >
-  Detect project runtime versions with mise, apply manual overrides, validate
-  them, and log an Environment Discovery Summary.
+  Discover project runtime versions with each ecosystem's native tooling,
+  apply manual overrides, fall back to defaults, and log an Environment
+  Discovery Summary. Runs against the workflow workspace (the consuming repository).
 
 inputs:
   python_version:
-    description: Python version, or auto to detect it from project files.
+    description: Python version, or auto (or blank) to discover it from the project.
     required: false
     default: auto
   node_version:
-    description: Node.js version, or auto to detect it from project files.
+    description: Node.js version, or auto (or blank) to discover it from the project.
     required: false
     default: auto
   dotnet_version:
-    description: .NET SDK version, or auto to detect it from project files.
+    description: .NET SDK version, or auto (or blank) to discover it from the project.
     required: false
     default: auto
   yarn_version:
-    description: Yarn version, or auto to detect it from project files.
+    description: Yarn version, or auto (or blank) to discover it from the project.
     required: false
     default: auto
+
 outputs:
   python_version:
     description: Resolved Python version.
@@ -30,59 +32,166 @@ outputs:
   dotnet_version:
     description: Resolved .NET SDK version.
     value: ${{ steps.resolve.outputs.dotnet_version }}
+  dotnet_target_framework:
+    description: Target framework of the first .NET project found (empty when none).
+    value: ${{ steps.resolve.outputs.dotnet_target_framework }}
   yarn_version:
-    description: Detected Yarn version (empty when unresolved).
+    description: Resolved Yarn version.
     value: ${{ steps.resolve.outputs.yarn_version }}
 
 runs:
   using: composite
   steps:
-    - name: Setup Mise
-      uses: jdx/mise-action@v5
-      with:
-        install: false
-        cache: false
-
-    - name: Detect runtime versions
+    - name: Plan runtime discovery
+      id: plan
       shell: bash
       env:
-        MISE_IDIOMATIC_VERSION_FILE_ENABLE_TOOLS: python,node,dotnet,npm,pnpm,yarn
+        NODE_VERSION: ${{ inputs.node_version }}
+        DOTNET_VERSION: ${{ inputs.dotnet_version }}
+        # Used when nothing is supplied or discoverable.
+        DEFAULT_NODE_VERSION: '20.18.0'
+        DEFAULT_DOTNET_VERSION: '8.0.100'
       run: |
-        mise ls --current --json --project | jq 'map_values(map({version, source}))' > runtime-versions.json
-        cat runtime-versions.json
+        set -euo pipefail
+        cd "$GITHUB_WORKSPACE"
+        manual() { [ -n "$1" ] && [ "$1" != "auto" ]; }
+
+        # Python: manual, uv project, version file for setup-python, or the default
+        # (requirements-only projects have no version declaration).
+        python_mode=default; python_file=''
+        if manual "$PYTHON_VERSION"; then python_mode=manual
+        elif [ -f uv.lock ] || grep -qs '^\[tool\.uv' pyproject.toml; then python_mode=uv
+        elif [ -f .python-version ]; then python_mode=file; python_file=.python-version
+        elif grep -qsE '^[[:space:]]*requires-python[[:space:]]*=|^python[[:space:]]*=' pyproject.toml; then
+          python_mode=file; python_file=pyproject.toml
+        fi
+
+        # Node.js: manual version, else a version file for setup-node, else the default.
+        node_mode=default; node_file=''; node_spec="$DEFAULT_NODE_VERSION"
+        if manual "$NODE_VERSION"; then node_mode=manual; node_spec="$NODE_VERSION"
+        elif [ -f .nvmrc ]; then node_mode=file; node_file=.nvmrc
+        elif [ -f .node-version ]; then node_mode=file; node_file=.node-version
+        elif [ -f package.json ] && jq -e '(.engines.node // .volta.node) != null' package.json >/dev/null 2>&1; then
+          node_mode=file; node_file=package.json
+        elif [ -f .tool-versions ] && grep -qE '^(nodejs|node)[[:space:]]' .tool-versions; then
+          node_mode=file; node_file=.tool-versions
+        fi
+
+        # .NET: manual version, else global.json for setup-dotnet, else the default.
+        dotnet_mode=default; dotnet_file=''; dotnet_spec="$DEFAULT_DOTNET_VERSION"
+        if manual "$DOTNET_VERSION"; then dotnet_mode=manual; dotnet_spec="$DOTNET_VERSION"
+        elif [ -f global.json ]; then dotnet_mode=file; dotnet_file=global.json
+        fi
+
+        {
+          echo "python_mode=$python_mode"
+          echo "python_file=$python_file"
+          echo "node_mode=$node_mode"
+          echo "node_file=$node_file"
+          echo "node_spec=$node_spec"
+          echo "dotnet_mode=$dotnet_mode"
+          echo "dotnet_file=$dotnet_file"
+          echo "dotnet_spec=$dotnet_spec"
+        } >> "$GITHUB_OUTPUT"
+
+    # Resolves .python-version, or pyproject.toml (PEP 621 and Poetry) without
+    # replacing the Python already on PATH for later steps.
+    - name: Resolve Python from version file
+      id: setup-python
+      if: ${{ steps.plan.outputs.python_mode == 'file' }}
+      uses: actions/setup-python@v5
+      with:
+        python-version-file: ${{ steps.plan.outputs.python_file }}
+        update-environment: false
+
+    - name: Set up Node.js from version file
+      if: ${{ steps.plan.outputs.node_mode == 'file' }}
+      uses: actions/setup-node@v4
+      with:
+        node-version-file: ${{ steps.plan.outputs.node_file }}
+
+    - name: Set up Node.js from version
+      if: ${{ steps.plan.outputs.node_mode != 'file' }}
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ steps.plan.outputs.node_spec }}
+
+    - name: Set up .NET SDK from global.json
+      if: ${{ steps.plan.outputs.dotnet_mode == 'file' }}
+      uses: actions/setup-dotnet@v4
+      with:
+        global-json-file: ${{ steps.plan.outputs.dotnet_file }}
+
+    - name: Set up .NET SDK from version
+      if: ${{ steps.plan.outputs.dotnet_mode != 'file' }}
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: ${{ steps.plan.outputs.dotnet_spec }}
 
     - name: Resolve and validate runtime versions
       id: resolve
       shell: bash
       env:
         PYTHON_VERSION: ${{ inputs.python_version }}
-        NODE_VERSION: ${{ inputs.node_version }}
-        DOTNET_VERSION: ${{ inputs.dotnet_version }}
         YARN_VERSION: ${{ inputs.yarn_version }}
-        # Used when "auto" finds nothing in the project.
+        NODE_MODE: ${{ steps.plan.outputs.node_mode }}
+        PYTHON_MODE: ${{ steps.plan.outputs.python_mode }}
+        PYTHON_FILE_VERSION: ${{ steps.setup-python.outputs.python-version }}
+        DOTNET_MODE: ${{ steps.plan.outputs.dotnet_mode }}
         DEFAULT_PYTHON_VERSION: '3.12'
-        DEFAULT_NODE_VERSION: '20.18.0'
-        DEFAULT_DOTNET_VERSION: '8.0.100'
         DEFAULT_YARN_VERSION: '1.22.22'
       run: |
         set -euo pipefail
-        detected() { jq -r --arg t "$1" '.[$t][0].version // empty' runtime-versions.json; }
+        cd "$GITHUB_WORKSPACE"
+        manual() { [ -n "$1" ] && [ "$1" != "auto" ]; }
         declare -A status
-        resolve() { # name, input value, default -> sets $resolved and status[name]
-          if [ "$2" = "auto" ] || [ -z "$2" ]; then
-            resolved=$(detected "$1"); status[$1]=Detected
-            if [ -z "$resolved" ]; then resolved="$3"; status[$1]=Default; fi
-          else resolved="$2"; status[$1]="Manual override"; fi
-        }
-        resolve python "$PYTHON_VERSION" "$DEFAULT_PYTHON_VERSION"; python_version="$resolved"
-        resolve node "$NODE_VERSION" "$DEFAULT_NODE_VERSION"; node_version="$resolved"
-        resolve dotnet "$DOTNET_VERSION" "$DEFAULT_DOTNET_VERSION"; dotnet_version="$resolved"
-        resolve yarn "$YARN_VERSION" "$DEFAULT_YARN_VERSION"; yarn_version="$resolved"
+        mode_status() { case "$1" in manual) echo "Manual override";; file) echo Detected;; *) echo Default;; esac; }
+
+        # Python: see the plan step for how each project type is selected.
+        python_version="$DEFAULT_PYTHON_VERSION"; status[python]=Default
+        case "$PYTHON_MODE" in
+          manual) python_version="$PYTHON_VERSION"; status[python]="Manual override" ;;
+          uv)
+            command -v uv >/dev/null 2>&1 || python -m pip install --quiet uv
+            if py=$(uv python find --no-python-downloads 2>/dev/null) && v=$("$py" -c 'import sys; print(".".join(map(str, sys.version_info[:3])))' 2>/dev/null); then
+              python_version="$v"; status[python]=Detected
+            fi ;;
+          file)
+            if [ -n "$PYTHON_FILE_VERSION" ]; then python_version="$PYTHON_FILE_VERSION"; status[python]=Detected; fi ;;
+        esac
+
+        # Node.js and .NET were installed by the setup actions; read what is active.
+        node_version=$(node --version 2>/dev/null | sed 's/^v//' || true)
+        dotnet_version=$(dotnet --version 2>/dev/null || true)
+        status[node]=$(mode_status "$NODE_MODE")
+        status[dotnet]=$(mode_status "$DOTNET_MODE")
+
+        # .NET target framework from the first project found.
+        dotnet_tfm=''
+        if [ -n "$dotnet_version" ]; then
+          proj=$(find . \( -path ./bc-scaffold -o -path '*/node_modules' -o -path ./.git \) -prune -o \
+            -type f \( -name '*.csproj' -o -name '*.fsproj' -o -name '*.vbproj' \) -print -quit)
+          if [ -n "$proj" ]; then
+            dotnet_tfm=$(dotnet msbuild "$proj" -getProperty:TargetFramework -getProperty:TargetFrameworks 2>/dev/null \
+              | jq -r '.Properties | (.TargetFrameworks // "") as $m | if .TargetFramework != "" then .TargetFramework else $m end' 2>/dev/null || true)
+          fi
+        fi
+
+        # Yarn: Corepack when package.json pins packageManager to yarn.
+        yarn_version="$DEFAULT_YARN_VERSION"; status[yarn]=Default
+        if manual "$YARN_VERSION"; then
+          yarn_version="$YARN_VERSION"; status[yarn]="Manual override"
+        elif [ -f package.json ] && jq -e '(.packageManager // "") | startswith("yarn@")' package.json >/dev/null 2>&1; then
+          corepack enable >/dev/null 2>&1 || true
+          if v=$(yarn --version 2>/dev/null) && [ -n "$v" ]; then
+            yarn_version="$v"; status[yarn]=Detected
+          fi
+        fi
 
         check() {
           local label="$1" value="$2" pattern="$3" key="$4"
           if [ -z "$value" ]; then
-            echo "::notice::No $label version supplied; the runner default is used."
+            echo "::warning::$label version could not be established."
           elif [[ "$value" =~ $pattern ]]; then
             echo "Using $label version: $value (${status[$key]})"
           else
@@ -93,10 +202,12 @@ runs:
         check Python "$python_version" '^3\.[0-9]+(\.[0-9]+)?$' python
         check Node.js "$node_version" '^[0-9]+(\.[0-9]+){0,2}$' node
         check ".NET SDK" "$dotnet_version" '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' dotnet
+        check Yarn "$yarn_version" '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' yarn
         {
           echo "python_version=$python_version"
           echo "node_version=$node_version"
           echo "dotnet_version=$dotnet_version"
+          echo "dotnet_target_framework=$dotnet_tfm"
           echo "yarn_version=$yarn_version"
         } >> "$GITHUB_OUTPUT"
 
@@ -112,6 +223,7 @@ runs:
           row Node.js "$node_version" "${status[node]}"
           row Yarn "$yarn_version" "${status[yarn]}"
           row .NET "$dotnet_version" "${status[dotnet]}"
+          [ -z "$dotnet_tfm" ] || echo "| .NET target framework | $dotnet_tfm | Detected |"
           if [ -z "$python_version$node_version$dotnet_version" ]; then
             echo
             echo "Workflow continuing with warnings."
