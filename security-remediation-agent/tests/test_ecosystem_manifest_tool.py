@@ -129,5 +129,5 @@ async def test_rate_limit_backoff_does_not_hold_the_request_semaphore():
     assert held == [False]
 
 
-def test_uv_lock_has_no_relationship_resolver():
-    assert ManifestTool.relationship_resolver_kind("pip", "uv.lock") is None
+def test_uv_lock_has_relationship_resolver():
+    assert ManifestTool.relationship_resolver_kind("pip", "uv.lock") == "uv"

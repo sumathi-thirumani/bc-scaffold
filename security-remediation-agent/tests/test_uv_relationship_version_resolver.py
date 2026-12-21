@@ -16,3 +16,45 @@ version = "4.1.3"
     assert {item['version'] for item in occurrences} == {'2.10', '4.1.3'}
     assert all(not item['introducers'] and not item['paths'] for item in occurrences)
     assert ManifestTool.relationship_resolver_kind('pip', 'uv.lock') == 'uv'
+
+
+def test_workspace_paths_keep_locked_versions_separate():
+    lock = '''
+[[package]]
+name = "project"
+version = "1"
+source = { editable = "." }
+dependencies = [{ name = "parent" }]
+[[package]]
+name = "parent"
+version = "2"
+dependencies = [{ name = "target", version = "1" }]
+[[package]]
+name = "target"
+version = "1"
+[[package]]
+name = "target"
+version = "2"
+'''
+    occurrences = UvRelationshipVersionResolver(lock).resolve('target')['occurrences']
+    by_version = {item['version']: item for item in occurrences}
+    assert [node['package'] for node in by_version['1']['paths'][0]] == ['parent', 'target']
+    assert by_version['1']['introducers'][0]['package'] == 'parent'
+    assert by_version['2']['paths'] == []
+
+
+def test_ambiguous_version_does_not_create_a_path():
+    lock = '''
+[[package]]
+name = "project"
+version = "1"
+source = { editable = "." }
+dependencies = [{ name = "target" }]
+[[package]]
+name = "target"
+version = "1"
+[[package]]
+name = "target"
+version = "2"
+'''
+    assert all(not item['paths'] for item in UvRelationshipVersionResolver(lock).resolve('target')['occurrences'])
