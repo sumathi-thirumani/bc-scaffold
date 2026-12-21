@@ -1,0 +1,119 @@
+name: Discover ecosystems
+description: >
+  Detect project runtime versions with mise, apply manual overrides, validate
+  them, and log an Environment Discovery Summary.
+
+inputs:
+  python_version:
+    description: Python version, or auto to detect it from project files.
+    required: false
+    default: auto
+  node_version:
+    description: Node.js version, or auto to detect it from project files.
+    required: false
+    default: auto
+  dotnet_version:
+    description: .NET SDK version, or auto to detect it from project files.
+    required: false
+    default: auto
+  yarn_version:
+    description: Yarn version, or auto to detect it from project files.
+    required: false
+    default: auto
+outputs:
+  python_version:
+    description: Resolved Python version.
+    value: ${{ steps.resolve.outputs.python_version }}
+  node_version:
+    description: Resolved Node.js version.
+    value: ${{ steps.resolve.outputs.node_version }}
+  dotnet_version:
+    description: Resolved .NET SDK version.
+    value: ${{ steps.resolve.outputs.dotnet_version }}
+  yarn_version:
+    description: Detected Yarn version (empty when unresolved).
+    value: ${{ steps.resolve.outputs.yarn_version }}
+
+runs:
+  using: composite
+  steps:
+    - name: Setup Mise
+      uses: jdx/mise-action@v5
+      with:
+        install: false
+        cache: false
+
+    - name: Detect runtime versions
+      shell: bash
+      env:
+        MISE_IDIOMATIC_VERSION_FILE_ENABLE_TOOLS: python,node,dotnet,npm,pnpm,yarn
+      run: |
+        mise ls --current --json --project | jq 'map_values(map({version, source}))' > runtime-versions.json
+        cat runtime-versions.json
+
+    - name: Resolve and validate runtime versions
+      id: resolve
+      shell: bash
+      env:
+        PYTHON_VERSION: ${{ inputs.python_version }}
+        NODE_VERSION: ${{ inputs.node_version }}
+        DOTNET_VERSION: ${{ inputs.dotnet_version }}
+        YARN_VERSION: ${{ inputs.yarn_version }}
+        # Used when "auto" finds nothing in the project.
+        DEFAULT_PYTHON_VERSION: '3.12'
+        DEFAULT_NODE_VERSION: '20.18.0'
+        DEFAULT_DOTNET_VERSION: '8.0.100'
+        DEFAULT_YARN_VERSION: '1.22.22'
+      run: |
+        set -euo pipefail
+        detected() { jq -r --arg t "$1" '.[$t][0].version // empty' runtime-versions.json; }
+        declare -A status
+        resolve() { # name, input value, default -> sets $resolved and status[name]
+          if [ "$2" = "auto" ] || [ -z "$2" ]; then
+            resolved=$(detected "$1"); status[$1]=Detected
+            if [ -z "$resolved" ]; then resolved="$3"; status[$1]=Default; fi
+          else resolved="$2"; status[$1]="Manual override"; fi
+        }
+        resolve python "$PYTHON_VERSION" "$DEFAULT_PYTHON_VERSION"; python_version="$resolved"
+        resolve node "$NODE_VERSION" "$DEFAULT_NODE_VERSION"; node_version="$resolved"
+        resolve dotnet "$DOTNET_VERSION" "$DEFAULT_DOTNET_VERSION"; dotnet_version="$resolved"
+        resolve yarn "$YARN_VERSION" "$DEFAULT_YARN_VERSION"; yarn_version="$resolved"
+
+        check() {
+          local label="$1" value="$2" pattern="$3" key="$4"
+          if [ -z "$value" ]; then
+            echo "::notice::No $label version supplied; the runner default is used."
+          elif [[ "$value" =~ $pattern ]]; then
+            echo "Using $label version: $value (${status[$key]})"
+          else
+            echo "::error::Invalid $label version '$value'."
+            exit 1
+          fi
+        }
+        check Python "$python_version" '^3\.[0-9]+(\.[0-9]+)?$' python
+        check Node.js "$node_version" '^[0-9]+(\.[0-9]+){0,2}$' node
+        check ".NET SDK" "$dotnet_version" '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' dotnet
+        {
+          echo "python_version=$python_version"
+          echo "node_version=$node_version"
+          echo "dotnet_version=$dotnet_version"
+          echo "yarn_version=$yarn_version"
+        } >> "$GITHUB_OUTPUT"
+
+        row() { # label, version, status
+          if [ -z "$2" ]; then echo "| $1 | Unknown | Unresolved |"; else echo "| $1 | $2 | $3 |"; fi
+        }
+        {
+          echo "### Environment Discovery Summary"
+          echo
+          echo "| Runtime | Version | Status |"
+          echo "|---|---|---|"
+          row Python "$python_version" "${status[python]}"
+          row Node.js "$node_version" "${status[node]}"
+          row Yarn "$yarn_version" "${status[yarn]}"
+          row .NET "$dotnet_version" "${status[dotnet]}"
+          if [ -z "$python_version$node_version$dotnet_version" ]; then
+            echo
+            echo "Workflow continuing with warnings."
+          fi
+        } | tee -a "$GITHUB_STEP_SUMMARY"

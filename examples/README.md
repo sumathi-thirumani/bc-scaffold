@@ -29,7 +29,18 @@ The reviewer also discovers non-security updates. Updates in a security group fo
 | --- | --- | --- |
 | `llm_enabled` | Enable Ollama. | `false` |
 | `llm_grouping_enabled` | Use Ollama for grouping when no Renovate configuration exists. | `true` |
-| `llm_verification_advice_enabled` | Generate advice for failed or unverified upgrades. | `true` |
+| `llm_verification_suggestions_enabled` | Generate advice for failed or unverified upgrades. | `true` |
 
 The two feature options apply only when `llm_enabled` is true. Advice is informational and does not verify an upgrade. The referenced reusable workflow version must include these inputs.
+
+### Runtime versions
+
+| Input | Purpose | Default |
+| --- | --- | --- |
+| `python_version` | Python version for verification. | `auto` |
+| `node_version` | Node.js version for verification. | `auto` |
+| `dotnet_version` | .NET SDK version for verification. | `auto` |
+| `yarn_version` | Yarn version for verification. | `auto` |
+
+`auto` (or a blank value) uses the version detected from project files such as `.python-version`, `.nvmrc` or `global.json`, and falls back to the defaults built into the discover-ecosystems action when none is found. Any other value is used as a manual override. The resolved versions are logged in an Environment Discovery Summary.
 
