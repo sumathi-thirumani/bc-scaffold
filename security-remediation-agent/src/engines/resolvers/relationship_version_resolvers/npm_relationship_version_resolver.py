@@ -115,9 +115,10 @@ class NpmRelationshipVersionResolver:
             if not (isinstance(error, dict) and error.get("code") == "ELSPROBLEMS"
                     and isinstance(tree.get("dependencies"), dict) and tree["dependencies"]):
                 raise subprocess.SubprocessError(f"npm ls failed: {json.dumps(error)[:500]}")
-            logger.error("npm ls reported ELSPROBLEMS for %s; using available tree, but paths may be incomplete: %s",
-                         ", ".join(names), error.get("summary", ""))
-        if result.returncode != 0:
+            problems = "; ".join(str(p) for p in tree.get("problems", []))[:300] or error.get("summary", "")
+            logger.warning("npm ls reported ELSPROBLEMS for %s; using available tree, but paths may be incomplete: %s",
+                           ", ".join(names), problems)
+        elif result.returncode != 0:
             logger.warning(
                 "npm ls exited %s (problems: %s): %s",
                 result.returncode, str(tree.get("problems", ""))[:300], result.stderr.strip()[:300],
