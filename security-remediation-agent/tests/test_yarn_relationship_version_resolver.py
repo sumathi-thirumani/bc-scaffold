@@ -62,6 +62,23 @@ async def test_yarn_resolver_receives_companion_manifest_and_resolves_parent(mon
     assert occurrence["introducers"] == [{"package": "parent", "version": "1.2.0"}]
 
 
+def test_berry_failure_for_one_target_does_not_drop_others(monkeypatch):
+    def run(command, **kwargs):
+        if command[2] == "broken":
+            return subprocess.CompletedProcess(command, 1, stdout="", stderr="boom")
+        return subprocess.CompletedProcess(command, 0, stdout=_berry_tree(), stderr="")
+
+    monkeypatch.setattr(yarn_relationship_version_resolver.subprocess, "run", run)
+    resolver = yarn_relationship_version_resolver.YarnRelationshipVersionResolver(
+        "__metadata:\n  version: 8\n",
+        json.dumps({"packageManager": "yarn@4.1.1", "dependencies": {"parent": "^1.0.0"}}),
+        yarn_executable="yarn",
+    )
+    resolver.prefetch(["broken", "@scope/target"])
+    assert resolver.resolve("@scope/target")["occurrences"][0]["version"] == "4.2.1"
+    assert resolver.resolve("broken")["occurrences"] == []
+
+
 def test_berry_uses_recursive_why_json_and_locator_versions(monkeypatch):
     calls = []
 

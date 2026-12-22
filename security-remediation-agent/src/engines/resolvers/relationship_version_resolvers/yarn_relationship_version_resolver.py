@@ -104,6 +104,9 @@ class YarnRelationshipVersionResolver:
                         paths = self._why(directory, target)
                     except YarnPackageNotFound:
                         paths = []
+                    except (subprocess.SubprocessError, OSError, ValueError) as exc:
+                        logger.error("Cannot resolve yarn dependency %s: %s", target, exc)
+                        continue
                 paths = [path for path in paths if path and path[0][0].casefold() in self.direct]
                 self._results[target.casefold()] = self._build_result(target, paths)
 

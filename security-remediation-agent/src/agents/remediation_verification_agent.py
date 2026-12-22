@@ -47,10 +47,15 @@ class RemediationVerificationAgent:
                             (triage, recommendation))
         for (ecosystem, manifest_path), entries in by_manifest.items():
             recommendations = [recommendation for _, recommendation in entries]
-            manifest_file = await self._manifest_file(owner, name, ref, ecosystem, entries[0][0].manifest_path)
+            try:
+                manifest_file = await self._manifest_file(owner, name, ref, ecosystem, entries[0][0].manifest_path)
+                fetch_error = None
+            except Exception as exc:  # noqa: BLE001 - one manifest must not fail the whole run
+                logger.warning("Cannot load %s for verification: %s", manifest_path, exc)
+                manifest_file, fetch_error = None, f"Manifest unavailable: {str(exc)[:200]}"
             if manifest_file is None:
                 logger.info("Verification skipped: manifest unavailable for %s", manifest_path)
-                VerificationEngineFactory.mark_failed(recommendations, "Manifest unavailable")
+                VerificationEngineFactory.mark_failed(recommendations, fetch_error or "Manifest unavailable")
                 results = [[] for _ in recommendations]
             else:
                 for triage, recommendation in entries:

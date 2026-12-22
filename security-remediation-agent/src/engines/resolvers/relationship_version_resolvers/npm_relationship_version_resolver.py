@@ -29,9 +29,8 @@ class NpmRelationshipVersionResolver:
     without installing packages or changing repository files.
 
     ``prefetch`` should receive every target up front and never raises: a target npm
-    cannot resolve is recorded as failed without affecting the others. ``resolve``
-    raises ``SubprocessError`` for a failed target, so callers can tell "npm failed"
-    from "package absent" (empty ``occurrences``).
+    cannot resolve is logged and recorded as failed without affecting the others.
+    ``resolve`` returns empty ``occurrences`` for it, so one package never fails the run.
     """
 
     def __init__(
@@ -56,9 +55,7 @@ class NpmRelationshipVersionResolver:
     def resolve(self, target: str) -> dict[str, Any]:
         if target not in self._results and target not in self._errors:
             self.prefetch([target])
-        if target in self._errors:
-            raise subprocess.SubprocessError(f"Cannot resolve npm dependency {target}: {self._errors[target]}")
-        return self._results[target]
+        return self._results.get(target) or {"package": target, "occurrences": []}
 
     def prefetch(self, names: Iterable[str]) -> None:
         targets = [

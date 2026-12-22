@@ -46,8 +46,7 @@ def test_npm_error_is_recorded_not_raised_by_prefetch(monkeypatch):
     monkeypatch.setattr(module.subprocess, "run", _fake_run({"error": {"code": "EJSONPARSE"}}, returncode=1))
     resolver.prefetch(["lodash"])
     assert "lodash" not in resolver._results
-    with pytest.raises(subprocess.SubprocessError, match="lodash"):
-        resolver.resolve("lodash")
+    assert resolver.resolve("lodash")["occurrences"] == []
 
 
 def test_invalid_names_never_reach_npm(monkeypatch):
@@ -78,8 +77,7 @@ def test_prefetch_isolates_package_failures(monkeypatch):
     assert calls == ["broken", "good"]
     assert resolver.resolve("good")["occurrences"][0]["paths"] == [["parent@1.0.0", "good@2.0.0"]]
     assert "broken" not in resolver._results
-    with pytest.raises(subprocess.SubprocessError):
-        resolver.resolve("broken")
+    assert resolver.resolve("broken")["occurrences"] == []
 
 
 def test_elsproblems_uses_available_paths(monkeypatch, caplog):

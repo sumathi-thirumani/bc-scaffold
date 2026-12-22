@@ -42,6 +42,31 @@ def test_missing_manifest_clears_previous_verification():
     assert rec.qualifying_upgrade_versions[0].verification_status == "FAILED"
 
 
+def test_manifest_fetch_failure_fails_only_that_manifest():
+    def entry(package, path):
+        rec = PackageUpgradeRecommendation(package=package, from_version="1", qualifying_upgrade_versions=["2"])
+        return rec, SecurityPackageTriage(package=package, ecosystem="npm", manifest_path=path,
+            vulnerability_version_range="", vulnerability_fixed_version="", package_upgrade_recommendations=[rec])
+    bad_rec, bad = entry("a", "bad/package.json")
+    good_rec, good = entry("b", "good/package.json")
+    plan = NS(remediation_plan_bundles=[NS(packages=[bad, good])])
+
+    class Factory:
+        def verify(self, ecosystem, manifest, recommendations, compatible_versions, runner_context):
+            return [["2"]]
+    agent = RemediationVerificationAgent(manifest_tool=NS(), engine_factory=Factory())
+
+    async def manifest_file(owner, name, ref, ecosystem, path):
+        if path.startswith("bad"):
+            raise RuntimeError("GitHub 502")
+        return ManifestFile(path, "{}")
+    agent._manifest_file = manifest_file
+    asyncio.run(agent.verify(plan, {"owner": "o", "name": "r"}))
+    assert bad_rec.qualifying_upgrade_versions[0].verification_status == "FAILED"
+    assert "GitHub 502" in bad_rec.qualifying_upgrade_versions[0].verification_message
+    assert good.verified_versions["b"] == "2"
+
+
 def test_project_python_is_passed_to_verification_context():
     recommendation = PackageUpgradeRecommendation(package='django', from_version='4.1', qualifying_upgrade_versions=['5.2'])
     triage = SecurityPackageTriage(package='django', ecosystem='pip', manifest_path='requirements.txt',
