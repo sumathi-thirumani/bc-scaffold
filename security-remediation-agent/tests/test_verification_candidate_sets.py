@@ -66,7 +66,7 @@ def test_fallback_conflicting_with_accepted_upgrade_is_rejected():
     assert all(not c.isVerified for c in recs[1].qualifying_upgrade_versions)
 
 
-def test_accepted_version_is_cleared_if_combined_retry_rejects_it():
+def test_accepted_upgrade_survives_conflicting_fallback():
     def resolve(pins):
         if pins.get('b') == '2.0.0':
             raise ResolutionConflict({'b'}, 'minimum rejected')
@@ -74,10 +74,25 @@ def test_accepted_version_is_cleared_if_combined_retry_rejects_it():
             raise ResolutionConflict({'a'}, 'a conflicts with fallback')
     engine = Resolver(resolve)
     recs = [recommendation('a'), recommendation('b')]
-    assert verify(engine, recs) == [[], ['3.0.0']]
-    assert engine.calls[-1] == {'b': '3.0.0'}
-    assert recs[0].qualifying_upgrade_versions[0].verification_status == 'FAILED'
-    assert not recs[0].qualifying_upgrade_versions[0].isVerified
+    assert verify(engine, recs) == [['2.0.0'], []]
+    assert recs[0].qualifying_upgrade_versions[0].verification_status == 'SUCCESS'
+    assert recs[0].qualifying_upgrade_versions[0].isVerified
+    assert all(c.verification_status == 'FAILED' and not c.isVerified
+               for c in recs[1].qualifying_upgrade_versions)
+
+
+def test_timeout_in_fallback_keeps_accepted_upgrades():
+    from src.engines.remediation_verification.verification_engine import VerificationTimeout
+
+    def resolve(pins):
+        if pins.get('b') == '2.0.0':
+            raise ResolutionConflict({'b'}, 'minimum rejected')
+        if pins.get('b') == '3.0.0':
+            raise VerificationTimeout('Verification timed out')
+    recs = [recommendation('a'), recommendation('b')]
+    assert verify(Resolver(resolve), recs) == [['2.0.0'], []]
+    assert recs[0].qualifying_upgrade_versions[0].isVerified
+    assert 'timed out' in recs[1].qualifying_upgrade_versions[1].verification_message
 
 
 def test_successful_minimum_set_requires_no_fallback_run():
@@ -94,7 +109,7 @@ def test_engine_returns_verified_version_from_final_fallback_set():
         if 'a' in pins and pins.get('b') == '3.0.0':
             raise ResolutionConflict({'a'}, 'conflicts with fallback')
     recs = [recommendation('a'), recommendation('b')]
-    assert verify(Resolver(resolve), recs) == [[], ['3.0.0']]
+    assert verify(Resolver(resolve), recs) == [['2.0.0'], []]
 
 
 def test_factory_failure_returns_no_verified_versions():

@@ -31,7 +31,7 @@ version = "1.0"
         return lock
     manifest.get = get
     item = SecurityPackageTriage(package='child', ecosystem='pip', manifest_path='uv.lock',
-        vulnerablility_version_range='<2', vulnerablility_fixed_version='2', istransitive=True)
+        vulnerability_version_range='<2', vulnerability_fixed_version='2', istransitive=True)
     await PackageRelationshipResolver(manifest_tool=manifest).populate('owner', 'repo', [item])
     [occurrence] = item.transitive_dependency_occurrences
     assert [(p.package, p.version) for p in occurrence.introducers] == [('parent', '1.0')]

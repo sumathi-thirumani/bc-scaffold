@@ -111,6 +111,16 @@ class RemediationVerificationAgent:
         if note not in triage.notes:
             triage.notes = f"{triage.notes}\n{note}".strip()
 
+    @staticmethod
+    def _json_object(text, path):
+        """Parsed JSON object, or {} when the file is not valid JSON (the engine then reports it)."""
+        try:
+            data = json.loads(text)
+        except ValueError as exc:
+            logger.warning("Cannot parse %s as JSON: %s", path, exc)
+            return {}
+        return data if isinstance(data, dict) else {}
+
     async def _manifest_file(self, owner, name, ref, ecosystem, manifest_path):
         declaration = ManifestTool.declaration_path(ecosystem, manifest_path)
         content = await self.manifest_tool.get(owner, name, declaration, ref) if declaration else None
@@ -124,7 +134,7 @@ class RemediationVerificationAgent:
         if declaration.endswith('pyproject.toml') and ecosystem.lower() in PIP_ECOSYSTEMS | {'poetry'} and not (manifest_path or '').endswith('uv.lock'):
             lock_path = str(PurePosixPath(declaration).with_name('poetry.lock'))
         is_node = ecosystem.lower() in {"npm", "npm_and_yarn", "yarn"}
-        manager = json.loads(content).get("packageManager", "") if is_node else ""
+        manager = self._json_object(content, declaration).get("packageManager", "") if is_node else ""
         if is_node and (ecosystem.lower() == "yarn" or manager.startswith("yarn@")):
             lock_path = str(PurePosixPath(declaration).with_name("yarn.lock"))
         lock_content = await self.manifest_tool.get(owner, name, lock_path, ref) if lock_path else None
@@ -154,7 +164,7 @@ class RemediationVerificationAgent:
                         manifest.unsupported_reason = "Yarn verification with repository registry/Yarn configuration requires a richer snapshot"
                 if directory != PurePosixPath(declaration).parent:
                     parent = await self.manifest_tool.get(owner, name, (directory / "package.json").as_posix(), ref)
-                    if parent and json.loads(parent).get("workspaces"):
+                    if parent and self._json_object(parent, (directory / "package.json").as_posix()).get("workspaces"):
                         manifest.unsupported_reason = "Yarn workspace verification requires workspace manifests and is unsupported"
         if ecosystem.lower() in {"npm", "npm_and_yarn"}:
             # Read only peer policy; registry credentials never enter the snapshot.

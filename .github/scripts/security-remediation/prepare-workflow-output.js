@@ -7,9 +7,9 @@ function normalizeSeverity(value) {
   return severity === 'moderate' ? 'medium' : severity;
 }
 
-// A RemeditionPackage is direct when none of its OWN PackageContext entries
+// A RemediationPackage is direct when none of its OWN PackageContext entries
 // (i.e. those describing this exact package, not a transitive child it
-// happens to introduce/fix) are marked transitive. RemeditionPackage.packages
+// happens to introduce/fix) are marked transitive. RemediationPackage.packages
 // can contain PackageContext entries for other vulnerable packages this
 // package introduces as a parent - those must not affect this package's own
 // direct/transitive classification.
@@ -117,7 +117,7 @@ function prepareOutput(raw, severities = 'critical,high,medium,low') {
           current_version: pkg.current_version,
           current_version_range: pkg.current_version || 'unknown',
           minimum_upgradable_version: minimumVersion,
-          minimum_fixed_version: pkg.vulnerablility_fixed_version || minimumVersion,
+          minimum_fixed_version: pkg.vulnerability_fixed_version || minimumVersion,
           vulnerabilities,
           pull_requests: pkg.remediation_prs || [],
           dependency_occurrences: dependencyOccurrences,

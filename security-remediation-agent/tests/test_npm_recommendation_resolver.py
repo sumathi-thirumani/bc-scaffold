@@ -55,7 +55,7 @@ async def test_missing_parent_upgrade_reason_is_saved_without_duplicate_notes():
 
     triage = SecurityPackageTriage(
         package="minimatch", ecosystem="npm", manifest_path="web/package-lock.json",
-        vulnerablility_version_range="<11.0.1", vulnerablility_fixed_version="11.0.1",
+        vulnerability_version_range="<11.0.1", vulnerability_fixed_version="11.0.1",
         notes="Existing finding note",
     )
     resolver = NpmParentVersionResolver()

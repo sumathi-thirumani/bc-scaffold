@@ -15,7 +15,7 @@ The manual run accepts:
 | Input | Purpose | Default |
 | --- | --- | --- |
 | `base_branch` | Branch from which to create remediation rollup branches; leave empty to use the repository's default branch. | Empty |
-| `ecosystem` | Ecosystem to process. | `All` |
+| `ecosystem` | Ecosystem to process: `All`, `python`, `npm/yarn/pnpm` or `nuget`. | `All` |
 | `artifact_output` | Export the remediation plan and Renovate configuration as workflow artifacts. | `false` |
 | `dry_run` | Analyze without creating issues. | `true` |
 
@@ -42,5 +42,7 @@ The two feature options apply only when `llm_enabled` is true. Advice is informa
 | `dotnet_version` | .NET SDK version for verification. | `auto` |
 | `yarn_version` | Yarn version for verification. | `auto` |
 
-`auto` (or a blank value) uses the version detected from project files such as `.python-version`, `.nvmrc` or `global.json`, and falls back to the defaults built into the discover-ecosystems action when none is found. Any other value is used as a manual override. The resolved versions are logged in an Environment Discovery Summary.
+`auto` (or a blank value) uses the version detected from project files such as `.python-version`, `.nvmrc` or `global.json`, and falls back to the defaults built into the discover-ecosystems action when none is found. Any other value is a manual override. The resolved versions are logged in an Environment Discovery Summary.
+
+These inputs are commented out in the example, so detection applies by default. To override, uncomment the input and its matching `with:` line in the example workflow.
 

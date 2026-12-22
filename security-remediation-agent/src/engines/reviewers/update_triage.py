@@ -26,7 +26,7 @@ def add_update_triage(
             compatible_review_status="upgrade_found", requires_verification=True,
         )
         bundle.packages.append(SecurityPackageTriage(
-            package=package, vulnerablility_version_range="", vulnerablility_fixed_version="",
+            package=package, vulnerability_version_range="", vulnerability_fixed_version="",
             current_version=current, ecosystem=anchor.ecosystem, manifest_path=anchor.manifest_path,
             package_upgrade_recommendations=[recommendation], is_update=True,
             compatible_versions={package: version},

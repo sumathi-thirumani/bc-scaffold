@@ -57,4 +57,45 @@ version = "1"
 name = "target"
 version = "2"
 '''
-    assert all(not item['paths'] for item in UvRelationshipVersionResolver(lock).resolve('target')['occurrences'])
+
+
+def test_workspace_root_without_version_still_anchors_paths():
+    lock = '''
+[[package]]
+name = "project"
+source = { virtual = "." }
+dependencies = [{ name = "parent" }, { name = "target" }]
+[[package]]
+name = "parent"
+version = "2"
+dependencies = [{ name = "other" }]
+[[package]]
+name = "other"
+version = "1"
+[[package]]
+name = "target"
+version = "1"
+'''
+    resolver = UvRelationshipVersionResolver(lock)
+    target = resolver.resolve('target')['occurrences'][0]
+    assert target['is_root'] is True
+    other = resolver.resolve('other')['occurrences'][0]
+    assert [node['package'] for node in other['paths'][0]] == ['parent', 'other']
+
+
+def test_ambiguous_dependency_is_logged(caplog):
+    lock = '''
+[[package]]
+name = "project"
+version = "1"
+source = { editable = "." }
+dependencies = [{ name = "target" }]
+[[package]]
+name = "target"
+version = "1"
+[[package]]
+name = "target"
+version = "2"
+'''
+    UvRelationshipVersionResolver(lock)
+    assert "ambiguous uv.lock dependency target" in caplog.text

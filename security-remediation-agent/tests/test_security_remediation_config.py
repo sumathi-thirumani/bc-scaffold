@@ -26,6 +26,27 @@ def test_arguments_override_environment_and_accept_urls():
     assert config.ecosystems == frozenset({"nuget"})
 
 
+@pytest.mark.parametrize("repo", ["team-b/service", "https://github.com/team-b/service.git"])
+def test_qualified_repo_supplies_owner_instead_of_environment(repo):
+    config = load({"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": "team-a/current"}, repo=repo)
+    assert (config.owner, config.repo) == ("team-b", "service")
+
+
+def test_qualified_repo_rejects_conflicting_explicit_owner():
+    with pytest.raises(ConfigError, match="conflicts"):
+        load({"GITHUB_TOKEN": "t"}, owner="team-a", repo="team-b/service")
+
+
+def test_qualified_repo_accepts_matching_owner_case_insensitively():
+    config = load({"GITHUB_TOKEN": "t"}, owner="Team-B", repo="team-b/service")
+    assert (config.owner, config.repo) == ("Team-B", "service")
+
+
+def test_repository_url_rejects_non_github_host():
+    with pytest.raises(ConfigError, match="github.com"):
+        load({"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": "team-a/current"}, repo="https://example.com/team-b/service")
+
+
 def test_defaults_are_all_ecosystems_with_verification():
     config = load({"GITHUB_TOKEN": "t"}, owner="o", repo="r")
     assert config.ecosystems == SecurityRemediationConstants.SUPPORTED_ECOSYSTEMS

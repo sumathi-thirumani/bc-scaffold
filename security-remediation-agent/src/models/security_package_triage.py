@@ -15,7 +15,7 @@ class OccurrenceClassification(str, Enum):
 
 
 @dataclass
-class TransistiveSourcePackage:
+class TransitiveSourcePackage:
     """Represent a root or intermediate package on an introducer path, with optional upgrade evidence."""
     package: str
     version: str
@@ -25,17 +25,17 @@ class TransistiveSourcePackage:
     recommendation_action: str | None = None
 
 @dataclass
-class TransistiveOccurances:
+class TransitiveOccurrences:
     """Describe one resolved package occurrence and the roots introducing it.
 
     Core idea: retain its manifest, version and full paths so remediation can target
     declared parents rather than trying to upgrade a transitive child directly."""
     package: str
     version: str
-    introducers: list[TransistiveSourcePackage] = field(default_factory=list)
+    introducers: list[TransitiveSourcePackage] = field(default_factory=list)
     classification: OccurrenceClassification = OccurrenceClassification.TRANSITIVE
     manifest_path: str | None = None
-    paths: list[list[TransistiveSourcePackage]] = field(default_factory=list)
+    paths: list[list[TransitiveSourcePackage]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if not self.introducers:
@@ -129,8 +129,8 @@ class SecurityPackageTriage:
     PR matches, recommendations and notes. Additional non-vulnerable updates use
     is_update so empty advisory fields are not presented as vulnerability data."""
     package: str
-    vulnerablility_version_range: str
-    vulnerablility_fixed_version: str
+    vulnerability_version_range: str
+    vulnerability_fixed_version: str
     current_version: str = ""
     ecosystem: str = ""
     manifest_path: str | None = None
@@ -144,7 +144,7 @@ class SecurityPackageTriage:
     istransitive: bool = False
 
     # component relationship
-    transitive_dependency_occurrences: list[TransistiveOccurances] = field(default_factory=list)
+    transitive_dependency_occurrences: list[TransitiveOccurrences] = field(default_factory=list)
     package_upgrade_recommendations: list[PackageUpgradeRecommendation] = field(default_factory=list)
     # Reviewed compatible and verified versions, keyed by recommendation package name.
     compatible_versions: dict[str, str] = field(default_factory=dict)

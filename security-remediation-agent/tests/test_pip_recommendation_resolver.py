@@ -89,6 +89,17 @@ async def test_unsafe_marker_branch_rejects_release():
 
 
 @pytest.mark.asyncio
+async def test_detected_python_version_controls_marker_evaluation(monkeypatch):
+    monkeypatch.setenv("SECURITY_REMEDIATION_PROJECT_PYTHON", "3.15")
+    packages = {
+        "app": {"1.1.0": release(['vuln<2; python_version >= "3.15"']),
+                "1.2.0": release(['vuln>=2; python_version >= "3.15"'])},
+        "vuln": VULN,
+    }
+    assert (await resolve(packages)).qualifying_upgrade_versions == ["1.2.0"]
+
+
+@pytest.mark.asyncio
 async def test_extras_only_requirements_are_ignored():
     packages = {"app": {"1.1.0": release(['vuln<2; extra == "old"'])}, "vuln": VULN}
     assert (await resolve(packages)).resolved_version == "1.1.0"

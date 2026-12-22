@@ -12,7 +12,7 @@ test('adapts triage packages and only uses verified recommendations as upgrade t
       { package: 'direct', current_version: '1.0.0', severity: 'high',
         package_upgrade_recommendations: [{ package: 'direct', minimum_patched_version: '1.1.0' }],
         verified_versions: { direct: '1.2.0' } },
-      { package: 'unverified', severity: 'high', vulnerablility_fixed_version: '2.0.0',
+      { package: 'unverified', severity: 'high', vulnerability_fixed_version: '2.0.0',
         package_upgrade_recommendations: [{ package: 'unverified', highest_stable_version: '3.0.0' }],
         verified_versions: { unverified: null } },
     ] }] };
@@ -134,7 +134,7 @@ test('a direct package stays direct even when it also introduces an unrelated tr
   // Reproduces the axios scenario: axios is a direct dependency, but it also
   // introduces follow-redirects transitively. The remediation planner keys
   // the follow-redirects fix recommendation by the introducer's name
-  // ("axios"), so RemeditionPackage("axios").packages ends up containing
+  // ("axios"), so RemediationPackage("axios").packages ends up containing
   // BOTH axios's own (direct) PackageContext and follow-redirects's
   // (transitive) PackageContext. Only axios's own context should determine
   // axios's relationship.

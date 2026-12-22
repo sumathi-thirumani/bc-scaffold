@@ -90,9 +90,14 @@ class DotNetCompatibleVersionReviewer:
                     f"{manifest_path}: stable same-major candidates retrieved via {source}; "
                     "not security-verified or restore-tested"
                 )
-            except NuGetResolutionError as exc:
+            except (NuGetResolutionError, OSError, ValueError, RuntimeError) as exc:
                 logger.warning("NuGet review failed for %s: %s", manifest_path, exc)
                 nuget_notes.append(f"{manifest_path}: FAILED: {exc}")
+                for bundle in remediation_plan.remediation_plan_bundles:
+                    for triage in bundle.packages:
+                        if triage.ecosystem.lower() == "nuget" and triage.manifest_path == manifest_path:
+                            for recommendation in triage.package_upgrade_recommendations:
+                                recommendation.compatible_review_status = "review_failed"
         for note in nuget_notes:
             logger.info("NuGet reconciliation: %s", note)
         return remediation_plan

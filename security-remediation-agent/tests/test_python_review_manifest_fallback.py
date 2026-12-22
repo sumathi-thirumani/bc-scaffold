@@ -29,7 +29,7 @@ def test_optional_pyproject_update_preserves_declared_constraint(monkeypatch):
     text = '[project]\ndependencies=["certifi>=2021.5.30", "django==4.2.0"]\n'
     manifest = SimpleNamespace(get=AsyncMock(return_value=text))
     triage = SecurityPackageTriage(package='django', ecosystem='pip', manifest_path='pyproject.toml',
-        vulnerablility_version_range='', vulnerablility_fixed_version='',
+        vulnerability_version_range='', vulnerability_fixed_version='',
         package_upgrade_recommendations=[PackageUpgradeRecommendation(package='django', from_version='4.2.0')])
     bundle = SimpleNamespace(packages=[triage])
     plan = SimpleNamespace(remediation_plan_bundles=[bundle])
@@ -42,3 +42,17 @@ def test_optional_pyproject_update_preserves_declared_constraint(monkeypatch):
     [target] = UpgradeTargetBuilder.build([optional])
     assert target['declared_constraint'] == '>=2021.5.30'
     assert target['suggested_constraint'] == '>=2021.10.8'
+
+
+def test_additional_updates_without_recommendations_are_logged_and_skipped(caplog):
+    manifest = SimpleNamespace(get=AsyncMock())
+    triage = SecurityPackageTriage(package='django', ecosystem='pip', manifest_path='pyproject.toml',
+        vulnerability_version_range='', vulnerability_fixed_version='')
+    plan = SimpleNamespace(remediation_plan_bundles=[SimpleNamespace(packages=[triage])])
+
+    result = asyncio.run(PythonCompatibleVersionReviewer(manifest, additional_updates=True).review(
+        plan, {'owner': 'o', 'repo': 'r'}))
+
+    assert result is plan
+    assert 'no recommendations available' in caplog.text
+    manifest.get.assert_not_awaited()

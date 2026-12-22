@@ -89,13 +89,14 @@ flowchart LR
     style S7 fill:none,stroke:none
 ```
 
-**Supported ecosystems:** JavaScript (npm, Yarn), Python (pip/PyPI, Poetry), and .NET (NuGet). Resolution verification supports npm, standalone Yarn Classic, Python requirements/PEP 621, and inline NuGet project references; see [verification limits](security-remediation-agent/src/engines/remediation_verification/README.md#limits).
+**Supported ecosystems:** JavaScript (npm, Yarn), Python (pip/PyPI, Poetry), and .NET (NuGet). Resolution verification supports npm, standalone Yarn Classic and Yarn 4, Python requirements/PEP 621, Poetry projects with `poetry.lock`, and inline NuGet project references; see [verification limits](security-remediation-agent/src/engines/remediation_verification/README.md#limits).
 
 Solid arrows show execution order; dotted connectors attach agent responsibilities. Each numbered stage maps to an agent coordinated by `SecurityOrchestrator`. With no findings, the orchestrator exports an empty plan after artifact collection. Verification can be disabled. GitHub Actions uses the exported plan to prepare tracking issues and a workflow summary; issue creation requires work and a non-dry run. See the [agent architecture](security-remediation-agent/README.md#architecture) for implementation details.
 
 ## Documentation
 
 - [Security Remediation Agent](security-remediation-agent/README.md): architecture diagram, workflow explanation, setup, usage, output formats, and tests.
+- [Workflow examples](examples/README.md): caller workflow, inputs, branch and version settings.
 - [Agents and tools](security-remediation-agent/AGENTS_AND_TOOLS.md): agent responsibilities, resolvers, reviewers, and commands.
 - [Remediation verification](security-remediation-agent/src/engines/remediation_verification/README.md): supported engines, candidate requirements, and verification limits.
 

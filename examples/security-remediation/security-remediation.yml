@@ -3,65 +3,74 @@ name: Security Remediation
 on:
   workflow_dispatch:
     inputs:
-      # General
+      # General Configuration
       base_branch:
-        description: Branch
+        description: 'Base branch (blank = repository default)'
         required: false
-        default: ''
+        default: 'chore/security-remediation'
         type: string
+
       ecosystem:
-        description: Ecosystem
+        description: 'Ecosystem'
         required: false
         default: All
         type: choice
         options:
           - All
           - python
+          - dotnet
           - npm/yarn/pnpm
+
       artifact_output:
-        description: Export remediation artifacts
+        description: 'Export remediation artifacts'
         required: false
         default: false
         type: boolean
+
       dry_run:
-        description: Analyze only; do not create issues
+        description: 'Analyze only (no issues created)'
         required: false
         default: true
         type: boolean
 
-      # LLM Integration
-      llm_enabled:
-        description: LLM Enabled (Ollama)
-        required: false
-        default: false
-        type: boolean
+      # LLM Configuration
+      # llm_enabled:
+      #   description: 'Enable Ollama'
+      #   required: false
+      #   default: false
+      #   type: boolean
+
       llm_grouping_enabled:
-        description: 'LLM: Grouping'
-        required: false
-        default: true
-        type: boolean
-      llm_verification_advice_enabled:
-        description: 'LLM: Verification'
+        description: 'Enable LLM grouping'
         required: false
         default: true
         type: boolean
 
-      # Runtime versions (optional)
-      python_version:
-        description: Project Python version (for example 3.10)
-        required: false
-        default: ''
-        type: string
-      node_version:
-        description: Project Node.js version (for example 20)
-        required: false
-        default: ''
-        type: string
-      dotnet_version:
-        description: Project .NET SDK version (for example 8.0.404)
-        required: false
-        default: ''
-        type: string
+      # Runtime Configuration
+      # python_version:
+      #   description: 'Python version (auto; fallback: 3.12)'
+      #   required: false
+      #   default: auto
+      #   type: string
+
+      # node_version:
+      #   description: 'Node.js version (auto; fallback: 20.18.0)'
+      #   required: false
+      #   default: auto
+      #   type: string
+
+      # dotnet_version:
+      #   description: '.NET SDK version (auto; fallback: 8.0.100)'
+      #   required: false
+      #   default: auto
+      #   type: string
+
+      # Package Manager Configuration
+      # yarn_version:
+      #   description: 'Yarn version (auto; fallback: 1.22.22)'
+      #   required: false
+      #   default: auto
+      #   type: string
 
 jobs:
   reject-other-branches:
@@ -75,7 +84,7 @@ jobs:
 
   invoke-security-remediation:
     if: ${{ github.ref == 'refs/heads/chore/security-remediation' }}
-    uses: sumathi-thirumani/bc-scaffold/.github/workflows/security-vulnerability-remediation.yml@feature/ollama-integration
+    uses: sumathi-thirumani/bc-scaffold/.github/workflows/security-vulnerability-remediation.yml@feature/ollama-ecosystem-discovery
     permissions:
       contents: write
       pull-requests: write
@@ -87,9 +96,10 @@ jobs:
       ecosystem: ${{ inputs.ecosystem }}
       artifact_output: ${{ inputs.artifact_output }}
       dry_run: ${{ inputs.dry_run }}
-      llm_enabled: ${{ inputs.llm_enabled }}
-      llm_grouping_enabled: ${{ inputs.llm_enabled && inputs.llm_grouping_enabled }}
-      llm_verification_advice_enabled: ${{ inputs.llm_enabled && inputs.llm_verification_advice_enabled }}
-      python_version: ${{ inputs.python_version }}
-      node_version: ${{ inputs.node_version }}
-      dotnet_version: ${{ inputs.dotnet_version }}
+      llm_enabled: ${{ inputs.llm_grouping_enabled }}
+      llm_grouping_enabled: ${{ inputs.llm_grouping_enabled }}
+      llm_verification_suggestions_enabled: false
+      # python_version: ${{ inputs.python_version }}
+      # node_version: ${{ inputs.node_version }}
+      # dotnet_version: ${{ inputs.dotnet_version }}
+      # yarn_version: ${{ inputs.yarn_version }}

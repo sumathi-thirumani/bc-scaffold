@@ -1,4 +1,5 @@
 """Resolve uv lockfile dependency paths from workspace declarations."""
+import logging
 from collections import defaultdict
 try:
     import tomllib
@@ -6,6 +7,8 @@ except ModuleNotFoundError:
     import tomli as tomllib
 
 from packaging.utils import canonicalize_name
+
+logger = logging.getLogger(__name__)
 
 
 class UvRelationshipVersionResolver:
@@ -16,9 +19,11 @@ class UvRelationshipVersionResolver:
         self.parents = defaultdict(list)
         members = {canonicalize_name(n) for n in data.get('manifest', {}).get('members', [])}
         for entry in data.get('package', []):
-            if not entry.get('name') or not entry.get('version'):
+            # Projects with a dynamic version have no "version"; they must stay in the graph
+            # because they are the roots the dependency paths end at.
+            if not entry.get('name'):
                 continue
-            key = (canonicalize_name(entry['name']), entry['version'], str(entry.get('source', {})))
+            key = (canonicalize_name(entry['name']), entry.get('version'), str(entry.get('source', {})))
             self.entries[key] = entry
             self.by_name[key[0]].append(key)
         self.workspace = {key for key, entry in self.entries.items()
@@ -35,6 +40,13 @@ class UvRelationshipVersionResolver:
                               and (not dep.get('source') or self.entries[key].get('source') == dep['source'])]
                 if len(candidates) == 1:
                     self.parents[candidates[0]].append(parent)
+                elif candidates:
+                    logger.warning(
+                        "Ignoring ambiguous uv.lock dependency %s of %s: %d locked candidates match %s",
+                        name, parent[0], len(candidates), dep,
+                    )
+                else:
+                    logger.debug("uv.lock dependency %s of %s has no locked package", name, parent[0])
 
     def resolve(self, name):
         occurrences = []

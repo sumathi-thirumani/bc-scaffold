@@ -8,7 +8,7 @@ from typing import Any
 
 from packaging.version import InvalidVersion, Version
 
-from ...models.remediation_plan import RemeditionPackageBundle
+from ...models.remediation_plan import RemediationPackageBundle
 from ...models.security_package_triage import SecurityPackageTriage
 from ...tools.ecosystem_manifest_tool import DEFAULT_REF, RENOVATE_CONFIG_PATHS, ManifestTool
 
@@ -110,7 +110,7 @@ class RenovateGroupingEngine:
     def group_packages_by_package_rules(
         packages: list[SecurityPackageTriage],
         config: dict[str, Any] | str | None,
-    ) -> list[RemeditionPackageBundle]:
+    ) -> list[RemediationPackageBundle]:
         """Group SecurityPackageTriage entries into bundles using Renovate packageRules.
 
         Match actual upgrade targets, including parents of transitive findings.
@@ -164,7 +164,7 @@ class RenovateGroupingEngine:
                            for occurrence in package.transitive_dependency_occurrences
                            for p in occurrence.introducers]
             if not targets:
-                targets = [(package.package, package.current_version, package.vulnerablility_fixed_version)]
+                targets = [(package.package, package.current_version, package.vulnerability_fixed_version)]
             target_groups = {}
             for name, current, target in targets:
                 group = default_group_name
@@ -187,7 +187,7 @@ class RenovateGroupingEngine:
                 grouped.setdefault((ecosystem, matched_group), []).append(view)
 
         return [
-            RemeditionPackageBundle(
+            RemediationPackageBundle(
                 groupName=group_name,
                 ecosystem=ecosystem,
                 severity=None,
@@ -204,7 +204,8 @@ class RenovateGroupingEngine:
         *,
         paths: list[str] | None = None,
         manifest_tool: ManifestTool | None = None,
-    ) -> dict[str, Any] | None:
+        include_path: bool = False,
+    ) -> dict[str, Any] | tuple[dict[str, Any] | None, str | None] | None:
         """Fetch and parse the repository's renovate.json5 (or renovate.json) config."""
         if manifest_tool is None:
             logger.debug("fetch_renovate_config created its own ManifestTool; cache is not shared")
@@ -222,14 +223,15 @@ class RenovateGroupingEngine:
 
             logger.info("Fetched renovate config content from %s/%s at path %s", owner, repo, path)
             try:
-                return RenovateGroupingEngine.parse_json5(content)
+                config = RenovateGroupingEngine.parse_json5(content)
+                return (config, path) if include_path else config
             except (ValueError, json.JSONDecodeError) as exc:
                 # Content was fetched successfully but isn't valid JSON5; this is a
                 # real config problem, not a "file not found" -- don't mask it by
                 # trying other candidate paths.
                 raise ValueError(f"Failed to parse renovate config at {owner}/{repo}:{path}") from exc
 
-        return None
+        return (None, None) if include_path else None
 
     @staticmethod
     async def group_packages_from_github(
@@ -240,7 +242,7 @@ class RenovateGroupingEngine:
         *,
         paths: list[str] | None = None,
         manifest_tool: ManifestTool | None = None,
-    ) -> list[RemeditionPackageBundle] | None:
+    ) -> list[RemediationPackageBundle] | None:
         """Fetch renovate.json5 from GitHub, then group packages by its packageRules."""
         config = await RenovateGroupingEngine.fetch_renovate_config(
             owner, repo, ref, paths=paths, manifest_tool=manifest_tool

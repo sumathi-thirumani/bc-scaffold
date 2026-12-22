@@ -7,7 +7,8 @@ Verification runs after review and grouping. It resolves proposed upgrades toget
 ## Candidate selection
 
 - Duplicate recommendations share one package pin drawn from their common qualifying versions. The first common candidate in recommendation order is tried.
-- Failed candidates may retry at a shared reviewed compatible version, alongside accepted upgrades.
+- Failed candidates may retry at a shared reviewed compatible version, alongside accepted upgrades. A conflicting retry fails; the accepted set is kept.
+- When the verification budget runs out, only the candidates still being checked are marked `FAILED` ("Verification timed out"); upgrades accepted earlier remain verified.
 - The reviewer suggestion and latest available version are also tested individually against the accepted baseline upgrades. A successful resolution outside the qualifying security-fix candidates is reported in notes, not as a verified security fix. Alternative versions are not tested together with one another.
 - Successful versions populate `triage.verified_versions` and produce Renovate rules. Failed or unsupported recommendations remain unresolved, with diagnostics in the plan.
 
@@ -71,7 +72,7 @@ When the workflow detects a project Python version, the agent passes it as `--py
 
 Selected requirement specifiers are replaced in a temporary snapshot, including static PEP 621 `[project].dependencies`. The output must contain the requested versions. This uv resolution does not use `poetry.lock`. Binary-only resolution may fail for source or Git dependencies.
 
-For legacy `[tool.poetry.dependencies]`, the agent copies the manifest and `poetry.lock`, pins supported direct candidates together, and runs `poetry update <packages> --dry-run --no-interaction --no-ansi`. Poetry and any detected project Python interpreter must be available. Poetry resolves without installing the project dependencies; successful resolution does not verify a build or inspect a newly generated lockfile. Conditional candidate declarations, local path dependencies, mixed Poetry and PEP 621 dependency declarations, and missing lockfiles remain unsupported. Registry access and source credentials may be required.
+For legacy `[tool.poetry.dependencies]`, the agent copies the manifest and `poetry.lock`, pins supported direct candidates together, and runs `poetry update <packages> --dry-run --no-interaction --no-ansi`. Poetry and any detected project Python interpreter must be available. Success means the dry run exited cleanly; resolved versions are not re-read. Dependencies are not installed, and builds are not verified. Conditional candidate declarations, local path dependencies, mixed Poetry and PEP 621 dependency declarations, and missing lockfiles remain unsupported. Registry access and source credentials may be required.
 
 ### NuGet
 

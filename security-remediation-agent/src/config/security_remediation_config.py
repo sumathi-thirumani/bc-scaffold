@@ -9,7 +9,7 @@ GitHub Actions workflow passes), then defaults:
     SECURITY_REMEDIATION_LLM_ENABLED           true/false, default: false (group with a local Ollama
                                                model when the repository has no Renovate config)
     SECURITY_REMEDIATION_ARTIFACT_OUTPUT       true/false, default: true (write remediation-plan.json
-                                               and renovate.json5)
+                                               and the Renovate configuration artifact)
     GITHUB_TOKEN                               required; never read from a file
     GITHUB_REPOSITORY                          "owner/name", set automatically by Actions
 """
@@ -51,6 +51,22 @@ def normalize_repo_name(repo: str) -> str:
         if parts:
             return parts[-1].removesuffix(".git")
     return value.rsplit("/", 1)[-1].removesuffix(".git")
+
+
+def _repository_owner(repo: str) -> str | None:
+    """Extract an owner from an owner/name or GitHub URL argument."""
+    value = repo.strip().strip("/")
+    parsed = urlparse(value)
+    if parsed.scheme:
+        if parsed.scheme not in {"http", "https"} or (parsed.hostname or "").lower() != "github.com":
+            raise ConfigError("Repository URL must use github.com")
+        value = parsed.path.strip("/")
+    parts = value.split("/")
+    if len(parts) == 1 and parts[0] and not parsed.scheme:
+        return None
+    if len(parts) != 2 or not all(parts):
+        raise ConfigError("Repository must be a name or owner/name")
+    return parts[0]
 
 
 def parse_bool(value: str | bool | None, default: bool, name: str) -> bool:
@@ -137,7 +153,10 @@ class SecurityRemediationConfig:
             )
 
         env_owner, _, env_repo = env.get(REPOSITORY_ENV, "").partition("/")
-        resolved_owner = owner or env_owner
+        repo_owner = _repository_owner(repo) if repo else None
+        if owner and repo_owner and owner.strip().casefold() != repo_owner.casefold():
+            raise ConfigError("Repository owner conflicts with the owner in the repository argument")
+        resolved_owner = owner.strip() if owner else (repo_owner or env_owner)
         resolved_repo = normalize_repo_name(repo or env_repo or "")
         if not resolved_owner or not resolved_repo:
             raise ConfigError(

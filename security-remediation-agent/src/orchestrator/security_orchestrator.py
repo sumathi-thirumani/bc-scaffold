@@ -1,11 +1,10 @@
 import logging
 
-from ..llm.grouping_recommendation_agent import GroupingRecommendationAgent
 from ..agents.remediation_artifact_agent import RemediationArtifactAgent
 from ..agents.remediation_verification_agent import RemediationVerificationAgent
 from ..agents.artifact_collector_agent import ArtifactCollectorAgent
 from ..agents.vulnerability_reviewer_agent import VulnerabilityReviewerAgent
-from ..models.remediation_plan import RemediationPlan, RemeditionPackageBundle
+from ..models.remediation_plan import RemediationPlan, RemediationPackageBundle
 from ..models.repository_artifacts import RepositoryArtifacts
 from ..models.security_findings import SecurityFindings
 from ..models.security_package_triage import SecurityPackageTriage
@@ -34,7 +33,6 @@ class SecurityOrchestrator:
         verification_enabled: bool = True,
         additional_updates: bool = True,
         artifact_output: bool = True,
-        groupingRecommendationAgent=None,
         verificationSuggestionAgent=None,
     ) -> None:
         self.ecosystems = frozenset(e.lower() for e in ecosystems) if ecosystems else None
@@ -42,9 +40,8 @@ class SecurityOrchestrator:
         self.vulnerability_collector = vulnerabilityCollectorAgent
         self.triager = vulnerabilityTriageAgent
         self.remediation_planner = remediationPlanningAgent
-        self.grouping_recommender = groupingRecommendationAgent
         self.verification_suggester = verificationSuggestionAgent
-        
+
         # Share one ManifestTool per run: prefer the triager's so the collector's
         # prefetch warms the cache the resolvers read from.
         self.artifact_collector = artifactCollectorAgent or ArtifactCollectorAgent(
@@ -83,12 +80,11 @@ class SecurityOrchestrator:
             repo = {"owner": repo.owner, "name": repo.repo, "ref": repo.ref, "runner_context": repo.runner_context}
         if self.recommendation_resolver_factory is not None:
             self.recommendation_resolver_factory.begin_run()
-        logger.info("Orchestration started for %s", repo) 
-        #Context object
+        logger.info("Orchestration started for %s", repo)
         remediation_context = SecurityRemediationContext(
                     total_vulnerabilities=0,
                     total_code_scanning_alerts=0,
-                    total_reviewed_prs=0, 
+                    total_reviewed_prs=0,
                     total_ignored_prs=0,
                     total_remediation_prs=0,
                     runner_context=repo.get('runner_context', []),
@@ -115,10 +111,16 @@ class SecurityOrchestrator:
             remediation_plan = await self._verify(remediation_plan, repo, artifacts.ref)
         else:
             logger.info("Remediation verification disabled by configuration")
-        self.remediation_planner.populate_upgrade_targets(remediation_plan)
+        self._populate_upgrade_targets(remediation_plan, repo)
         if self.verification_enabled and self.verification_suggester is not None:
-            await self.verification_suggester.advise(remediation_plan)
+            await self._advise(remediation_plan, repo)
         await self._report(remediation_plan, repo, artifacts.ref)
+        self._log_plan(remediation_plan)
+        logger.info("Orchestration completed for %s", repo)
+        return remediation_plan
+
+    @staticmethod
+    def _log_plan(remediation_plan: RemediationPlan) -> None:
         for bundle in remediation_plan.remediation_plan_bundles:
             logger.info("Remediation bundle: %s--%s", bundle.ecosystem, bundle.groupName)
             for package in bundle.packages:
@@ -135,8 +137,8 @@ class SecurityOrchestrator:
                     "%s dependency %s: vulnerabilities=%d, PR available=%s, vulnerable range=%s, current=%s, fixed=%s",
                     "Transitive" if package.istransitive else "Direct", package.package,
                     len(package.vulnerabilities), package.is_pull_available,
-                    package.vulnerablility_version_range, package.current_version,
-                    package.vulnerablility_fixed_version,
+                    package.vulnerability_version_range, package.current_version,
+                    package.vulnerability_fixed_version,
                 )
                 if package.istransitive:
                     for occurrence in package.transitive_dependency_occurrences:
@@ -154,14 +156,19 @@ class SecurityOrchestrator:
                             package.compatible_version(recommendation.package),
                             package.verified_version(recommendation.package),
                             "; ".join(
-                                f"{candidate.version} {candidate.verification_status}: {candidate.verification_message}"
+                                f"{candidate.version} {candidate.verification_status}: "
+                                f"{SecurityOrchestrator._brief(candidate.verification_message)}"
                                 for candidate in recommendation.qualifying_upgrade_versions
                                 if candidate.verification_message
                             ) or "none",
                         )
-        logger.info("Orchestration completed for %s", repo)
-        return remediation_plan
 
+    @staticmethod
+    def _brief(message, limit: int = 300) -> str:
+        """First line of a resolver message, capped so logs stay readable."""
+        lines = str(message).strip().splitlines()
+        text = lines[0] if lines else ""
+        return text if len(text) <= limit and len(lines) <= 1 else text[:limit] + "..."
 
     @staticmethod
     def _validate_plan(plan, source: str) -> RemediationPlan:
@@ -264,11 +271,11 @@ class SecurityOrchestrator:
         """
         by_ecosystem = {}
         for item in triage_items:
-            by_ecosystem.setdefault(item.ecosystem.lower(), []).append(item)
+            by_ecosystem.setdefault((item.ecosystem or "unknown").lower(), []).append(item)
         review_input = RemediationPlan(
             summary=context,
             remediation_plan_bundles=[
-                RemeditionPackageBundle(ecosystem=ecosystem, groupName="default",
+                RemediationPackageBundle(ecosystem=ecosystem, groupName="default",
                                         severity="unknown", packages=items)
                 for ecosystem, items in by_ecosystem.items()
             ],
@@ -304,6 +311,20 @@ class SecurityOrchestrator:
             logger.error("Remediation verification failed for %s: %s", repo, exc)
             raise OrchestrationError("verify", repo, exc) from exc
 
+    def _populate_upgrade_targets(self, remediation_plan: RemediationPlan, repo: dict[str, str]) -> None:
+        try:
+            self.remediation_planner.populate_upgrade_targets(remediation_plan)
+        except Exception as e:
+            logger.error("Upgrade target population failed for %s: %s", repo, e)
+            raise OrchestrationError("upgrade-targets", repo, e) from e
+
+    async def _advise(self, remediation_plan: RemediationPlan, repo: dict[str, str]) -> None:
+        """Verification suggestions are advisory; a failure must not discard the plan."""
+        try:
+            await self.verification_suggester.advise(remediation_plan)
+        except Exception as e:
+            logger.warning("Verification suggestions skipped for %s: %s", repo, e)
+
     async def _report(
         self,
         remediation_plan: RemediationPlan,
@@ -321,8 +342,8 @@ class SecurityOrchestrator:
 
 class OrchestrationError(Exception):
     """Attach the failed pipeline step and repository context to the original exception."""
-    def __init__(self, step: str, repo: str | None, cause: Exception) -> None:
-        self.step  = step
-        self.repo  = repo
+    def __init__(self, step: str, repo: dict[str, str] | None, cause: Exception) -> None:
+        self.step = step
+        self.repo = repo
         self.cause = cause
         super().__init__(f"Orchestration failed at step='{step}' repo={repo}: {cause}")

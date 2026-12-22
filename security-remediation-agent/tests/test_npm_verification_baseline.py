@@ -18,7 +18,7 @@ def rec(name='example'):
 
 
 def triage_for(*recommendations):
-    return SecurityPackageTriage(package='child', vulnerablility_version_range='', vulnerablility_fixed_version='',
+    return SecurityPackageTriage(package='child', vulnerability_version_range='', vulnerability_fixed_version='',
                                  ecosystem='npm', manifest_path='web/package.json',
                                  package_upgrade_recommendations=list(recommendations))
 

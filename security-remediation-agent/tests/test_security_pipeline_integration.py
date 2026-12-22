@@ -13,8 +13,8 @@ from src.models.remediation_plan import RemediationPlan
 def test_cli_emits_one_json_document_and_closes_manifest_tool(monkeypatch, capsys, empty):
     plan = RemediationPlan()
     if not empty:
-        from src.models.remediation_plan import RemeditionPackageBundle
-        plan.remediation_plan_bundles.append(RemeditionPackageBundle("npm", "default", "high"))
+        from src.models.remediation_plan import RemediationPackageBundle
+        plan.remediation_plan_bundles.append(RemediationPackageBundle("npm", "default", "high"))
     tool = NS(aclose=AsyncMock())
     monkeypatch.setattr(cli, "configure_logging", lambda: None)
     monkeypatch.setattr(cli, "ManifestTool", lambda **kw: tool)

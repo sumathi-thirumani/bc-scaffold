@@ -33,7 +33,7 @@ class UpgradeTargetBuilder:
             ]
             if not entries and not package.istransitive:
                 entries = [{"package": package.package, "current_version": package.current_version,
-                            "minimum_fixed_version": package.vulnerablility_fixed_version,
+                            "minimum_fixed_version": package.vulnerability_fixed_version,
                             "compatible_version": "", "highest_fixed_version": "",
                             "qualifying_versions": None}]
             if not entries:

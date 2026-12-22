@@ -78,8 +78,8 @@ def test_keeps_assets_path_when_an_unrelated_project_restore_fails(monkeypatch):
         package="System.Security.Cryptography.Pkcs",
         ecosystem="nuget",
         manifest_path=project_path,
-        vulnerablility_version_range=">= 8.0.0, <= 8.0.1",
-        vulnerablility_fixed_version="8.0.2",
+        vulnerability_version_range=">= 8.0.0, <= 8.0.1",
+        vulnerability_fixed_version="8.0.2",
         istransitive=True,
     )
     PackageRelationshipResolver._add_transitive_occurrences(

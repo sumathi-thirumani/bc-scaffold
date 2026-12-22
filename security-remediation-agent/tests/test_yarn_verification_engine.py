@@ -93,7 +93,7 @@ def test_unsupported_layouts_never_install_and_display_not_verified(monkeypatch,
     rec = recommendation()
     assert VerificationEngineFactory().verify("npm", manifest(**changes), [rec]) == [[]]
     finding = SecurityPackageTriage(package="child", ecosystem="npm", istransitive=True,
-        manifest_path="web/yarn.lock", vulnerablility_version_range="", vulnerablility_fixed_version="",
+        manifest_path="web/yarn.lock", vulnerability_version_range="", vulnerability_fixed_version="",
         package_upgrade_recommendations=[rec])
     [target] = UpgradeTargetBuilder.build([finding])
     assert target["verification_status"] == "NOT VERIFIED"

@@ -11,14 +11,19 @@ function resolveBranch(input, ref) {
     const output = path.join(dir, 'output');
     const gh = path.join(dir, 'gh');
     fs.writeFileSync(gh, '#!/usr/bin/env bash\nprintf "%s\\n" default-branch\n', { mode: 0o755 });
-    execFileSync('bash', [path.join(__dirname, '..', 'resolve-base-branch.sh')], {
+    const scriptDir = path.join(__dirname, '..');
+    execFileSync('bash', ['-c', 'PATH="$STUB_DIR:$PATH" exec bash ./resolve-base-branch.sh'], {
+      cwd: scriptDir,
       env: {
         ...process.env,
-        PATH: `${dir}${path.delimiter}${process.env.PATH}`,
+        STUB_DIR: dir,
         INPUT_BASE_BRANCH: input,
         GITHUB_REF: ref,
         GITHUB_REPOSITORY: 'owner/repo',
         GITHUB_OUTPUT: output,
+        // Lets WSL bash receive these variables and translate paths; ignored elsewhere.
+        WSLENV: [process.env.WSLENV, 'STUB_DIR/p', 'GITHUB_OUTPUT/p', 'INPUT_BASE_BRANCH', 'GITHUB_REF',
+          'GITHUB_REPOSITORY'].filter(Boolean).join(':'),
       },
     });
     return fs.readFileSync(output, 'utf8').trim();

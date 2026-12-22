@@ -132,8 +132,8 @@ async def test_package_relationship_resolver_uses_assets_for_nuget(monkeypatch):
     manifest_tool.get = AsyncMock(return_value="<Project />")
     item = SecurityPackageTriage(
         package="Vulnerable.Library",
-        vulnerablility_version_range="<2.0.0",
-        vulnerablility_fixed_version="2.0.0",
+        vulnerability_version_range="<2.0.0",
+        vulnerability_fixed_version="2.0.0",
         ecosystem="nuget",
         manifest_path=project,
         istransitive=True,

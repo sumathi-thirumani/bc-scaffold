@@ -82,7 +82,7 @@ class NuGetParentVersionResolver:
             return NuGetParentResolution(
                 candidate_version=None,
                 action="manual_remediation",
-                reason="No newer same-major parent release with a safe registry dependency graph was found",
+                reason="No newer parent release with a safe registry dependency graph was found",
             )
         return NuGetParentResolution(
             candidate_version=candidates[0],

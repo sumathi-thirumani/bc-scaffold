@@ -1,12 +1,8 @@
 from src.engines.package_relationship_resolver import PackageRelationshipResolver
-import pytest
-from src.engines.resolvers.relationship_version_resolvers import poetry_relationship_version_resolver as module
 from src.engines.resolvers.relationship_version_resolvers.poetry_relationship_version_resolver import (
     PoetryRelationshipVersionResolver,
     direct_declarations,
 )
-
-_real_setup_environment = PoetryRelationshipVersionResolver._setup_environment
 
 PROJECT = """
 [tool.poetry.dependencies]
@@ -40,13 +36,6 @@ urllib3 = ">=1.26,<3"
 name = "urllib3"
 version = "2.8.0"
 """
-
-
-@pytest.fixture(autouse=True)
-def no_poetry_environment(monkeypatch):
-    def unavailable(self):
-        raise ValueError('Poetry environment unavailable in test')
-    monkeypatch.setattr(PoetryRelationshipVersionResolver, '_setup_environment', unavailable)
 
 
 def resolver(**kwargs):
@@ -117,65 +106,74 @@ def test_path_limit_truncates():
     assert len(occurrence["paths"]) == 1
 
 
-def test_complete_lockfile_skips_poetry(monkeypatch):
-    def unexpected(*args):
-        raise AssertionError('Poetry must not run when the lockfile has a version and paths')
-    monkeypatch.setattr(PoetryRelationshipVersionResolver, '_poetry_details', unexpected)
-    occurrence = resolver().resolve('urllib3')['occurrences'][0]
-    assert occurrence['version'] == '2.8.0'
-    assert len(occurrence['paths']) == 2
+MULTI_LOCK = """
+[[package]]
+name = "app-a"
+version = "1.0"
+[package.dependencies]
+urllib3 = "^1.26"
+[[package]]
+name = "app-b"
+version = "1.0"
+[package.dependencies]
+urllib3 = ">=2,<3"
+[[package]]
+name = "urllib3"
+version = "1.26.0"
+[[package]]
+name = "urllib3"
+version = "2.8.0"
+"""
+MULTI_PROJECT = """
+[tool.poetry.dependencies]
+app-a = "*"
+app-b = "*"
+"""
 
 
-@pytest.mark.parametrize('parent_line', [' - botocore requires >=1', ' - botocore >=1'])
-def test_poetry_show_resolves_ambiguous_lockfile_version(monkeypatch, tmp_path, parent_line):
-    from types import SimpleNamespace
-    monkeypatch.setattr(PoetryRelationshipVersionResolver, '_setup_environment',
-                        lambda self: (tmp_path, 'poetry', {}))
-    def run(command, **kwargs):
-        assert command[1:] == ['show', 'urllib3', '--no-ansi', '--no-interaction']
-        return SimpleNamespace(returncode=0, stdout=f'name : urllib3\nversion : 2.8.0\n\nrequired by\n{parent_line}\n', stderr='')
-    monkeypatch.setattr(module.subprocess, 'run', run)
-    occurrence = PoetryRelationshipVersionResolver(LOCK + '\n[[package]]\nname = "urllib3"\nversion = "1.26.0"\n', PROJECT).resolve('urllib3')['occurrences'][0]
-    assert 'poetry show' in occurrence['resolution_scope']
-    assert len(occurrence['paths']) == 2
-    assert occurrence['version'] == '2.8.0'
+def test_each_locked_version_gets_its_own_occurrence():
+    result = PoetryRelationshipVersionResolver(MULTI_LOCK, MULTI_PROJECT).resolve("urllib3")
+
+    assert result["version"] is None
+    by_version = {item["version"]: item for item in result["occurrences"]}
+    assert set(by_version) == {"1.26.0", "2.8.0"}
+    assert [[n["package"] for n in p] for p in by_version["1.26.0"]["paths"]] == [["app-a", "urllib3"]]
+    assert [[n["package"] for n in p] for p in by_version["2.8.0"]["paths"]] == [["app-b", "urllib3"]]
+    assert not by_version["1.26.0"].get("ambiguous")
 
 
-def test_unrecognized_poetry_details_preserve_lockfile_paths(monkeypatch, tmp_path):
-    from types import SimpleNamespace
-    monkeypatch.setattr(PoetryRelationshipVersionResolver, '_setup_environment',
-                        lambda self: (tmp_path, 'poetry', {}))
-    monkeypatch.setattr(module.subprocess, 'run', lambda *args, **kwargs:
-                        SimpleNamespace(returncode=0, stdout='docker 7.1.0\n', stderr=''))
-    occurrence = PoetryRelationshipVersionResolver(LOCK + '\n[[package]]\nname = "urllib3"\nversion = "1.26.0"\n', PROJECT).resolve('urllib3')['occurrences'][0]
-    assert 'markers not evaluated' in occurrence['resolution_scope']
-    assert len(occurrence['paths']) == 2
+def test_python_marker_selects_edge_for_project_python():
+    lock = MULTI_LOCK.replace(
+        'urllib3 = "^1.26"', 'urllib3 = {version = "*", markers = "python_version < \'3.10\'"}')
+    modern = PoetryRelationshipVersionResolver(lock, MULTI_PROJECT, python_version="3.11.9").resolve("urllib3")
+    old = PoetryRelationshipVersionResolver(lock, MULTI_PROJECT, python_version="3.9.1").resolve("urllib3")
+
+    modern_paths = {i["version"]: [p[0]["package"] for p in i["paths"]] for i in modern["occurrences"]}
+    old_paths = {i["version"]: [p[0]["package"] for p in i["paths"]] for i in old["occurrences"]}
+    assert modern_paths["1.26.0"] == []
+    assert old_paths["1.26.0"] == ["app-a"]
 
 
-def test_poetry_failure_falls_back_to_lockfile(monkeypatch, tmp_path):
-    from types import SimpleNamespace
-    monkeypatch.setattr(PoetryRelationshipVersionResolver, '_setup_environment',
-                        lambda self: (tmp_path, 'poetry', {}))
-    monkeypatch.setattr(module.subprocess, 'run', lambda *args, **kwargs:
-                        SimpleNamespace(returncode=1, stdout='', stderr='Python version incompatible'))
-    occurrence = PoetryRelationshipVersionResolver(LOCK + '\n[[package]]\nname = "urllib3"\nversion = "1.26.0"\n', PROJECT).resolve('urllib3')['occurrences'][0]
-    assert 'markers not evaluated' in occurrence['resolution_scope']
-    assert len(occurrence['paths']) == 2
+def test_unpinnable_edge_is_flagged_ambiguous():
+    lock = MULTI_LOCK.replace('urllib3 = "^1.26"', 'urllib3 = "*"')
+
+    result = PoetryRelationshipVersionResolver(lock, MULTI_PROJECT).resolve("urllib3")
+
+    assert all(item["ambiguous"] for item in result["occurrences"])
 
 
-def test_poetry_environment_uses_platform_python_executable(monkeypatch):
-    import os
-    from types import SimpleNamespace
-    monkeypatch.setattr(PoetryRelationshipVersionResolver, '_setup_environment', _real_setup_environment)
-    commands = []
-    monkeypatch.setattr(module.shutil, 'which', lambda _: 'uv')
-    monkeypatch.setattr(module.subprocess, 'run', lambda command, **kwargs:
-                        (commands.append(command) or SimpleNamespace(returncode=0, stderr='')))
-    instance = resolver(python_version='3.10')
-    try:
-        instance._setup_environment()
-        assert commands[0][-2:] == ['--python', '3.10']
-        assert module.Path(commands[1][4]).name == ('python.exe' if os.name == 'nt' else 'python')
-    finally:
-        if instance._workdir:
-            instance._workdir.cleanup()
+def test_declaration_constraint_picks_direct_version():
+    project = '[tool.poetry.dependencies]\nurllib3 = "^2.0"\n'
+
+    result = PoetryRelationshipVersionResolver(MULTI_LOCK, project).resolve("urllib3")
+
+    assert {i["version"]: i["is_root"] for i in result["occurrences"]} == {"1.26.0": False, "2.8.0": True}
+
+
+def test_expansion_cap_marks_truncated(monkeypatch):
+    from src.engines.resolvers.relationship_version_resolvers import poetry_relationship_version_resolver as module
+    monkeypatch.setattr(module, "MAX_EXPANSIONS_PER_TARGET", 1)
+
+    occurrence = resolver().resolve("urllib3")["occurrences"][0]
+
+    assert occurrence["paths_truncated"] is True

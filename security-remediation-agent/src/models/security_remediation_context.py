@@ -1,6 +1,8 @@
 
 from dataclasses import dataclass, field
 
+from .security_remediation_constants import SecurityRemediationConstants
+
 @dataclass
 class VulnerabilitySummary:
     """Count normalized vulnerability severities for the run summary."""
@@ -26,15 +28,18 @@ class WorkflowRunnerContext:
     ecosystem: str = ""
     version_detected: str = ""
     version_locked: str = ""
+    version_declared: str = ""
 
 
 def runner_context_from_environment(env):
-    """Record project engine declarations; they are not necessarily runner versions."""
-    fields = (('python', 'SECURITY_REMEDIATION_PROJECT_PYTHON'),
-              ('npm', 'SECURITY_REMEDIATION_PROJECT_NODE'),
-              ('dotnet', 'SECURITY_REMEDIATION_PROJECT_DOTNET'))
-    return [WorkflowRunnerContext(ecosystem=ecosystem, version_detected=env.get(key, '').strip())
-            for ecosystem, key in fields if env.get(key, '').strip()]
+    """Record the version used per ecosystem and what the project itself declares (constraint or pin)."""
+    result = []
+    for ecosystem, key in SecurityRemediationConstants.RUNNER_CONTEXT_ENV_VARS:
+        used = env.get(key, '').strip()
+        if used:
+            result.append(WorkflowRunnerContext(ecosystem=ecosystem, version_detected=used,
+                                                version_declared=env.get(f'{key}_DECLARED', '').strip()))
+    return result
 
 @dataclass
 class RepositoryContext:

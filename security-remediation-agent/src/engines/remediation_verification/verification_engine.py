@@ -19,6 +19,11 @@ class UnsupportedVerification(ValueError):
     pass
 
 
+class VerificationTimeout(UnsupportedVerification):
+    """The manifest's verification budget ran out."""
+    pass
+
+
 class ResolutionConflict(ValueError):
     """The resolver ran but did not honour these (normalized) package pins."""
 
@@ -55,7 +60,7 @@ def run(args, cwd, extra_env=None):
     deadline = VERIFICATION_DEADLINE.get()
     timeout = min(300, deadline - time.monotonic()) if deadline is not None else 300
     if timeout <= 0:
-        raise UnsupportedVerification("Verification timed out")
+        raise VerificationTimeout("Verification timed out")
     result = subprocess.run([executable, *args[1:]], cwd=cwd, capture_output=True,
                             text=True, encoding="utf-8", errors="replace", timeout=timeout,
                             env=minimal_subprocess_env({"NO_COLOR": "1", **(extra_env or {})}))
@@ -184,7 +189,24 @@ class VerificationEngine(ABC):
             # Keep previously accepted pins in the resolver input: a fallback must
             # work with the upgrades that will be included in the final plan.
             accepted = {i: candidate for i, candidate in attempt.items() if verified[i]}
-            self._verify_set(manifest_file, recommendations, {**accepted, **fallbacks}, verified)
+            saved = {i: (candidate.isVerified, candidate.verification_status,
+                         candidate.verification_message, list(verified[i]))
+                     for i, candidate in accepted.items()}
+            rejected = self._verify_set(manifest_file, recommendations, {**accepted, **fallbacks}, verified)
+            if any(i in rejected for i in accepted):
+                # The fallbacks conflict with the upgrades that already resolved together;
+                # keep that set and leave the fallbacks unverified.
+                for i, (is_verified, status, message, versions) in saved.items():
+                    candidate = accepted[i]
+                    candidate.isVerified, candidate.verification_status = is_verified, status
+                    candidate.verification_message = message
+                    verified[i][:] = versions
+                for i, candidate in fallbacks.items():
+                    if candidate.verification_status != "FAILED":
+                        candidate.verification_message = "Conflicts with the upgrades that already resolved together"
+                    candidate.isVerified = False
+                    candidate.verification_status = "FAILED"
+                    verified[i].clear()
         return verified
 
     def _verify_set(self, manifest_file, recommendations, candidates, verified) -> dict:
@@ -196,7 +218,11 @@ class VerificationEngine(ABC):
         remaining = dict(candidates)
         while remaining:
             versions = {i: c.version for i, c in remaining.items()}
-            failed = self._failing(manifest_file, recommendations, versions)
+            try:
+                failed = self._failing(manifest_file, recommendations, versions)
+            except VerificationTimeout as exc:
+                # Out of budget: keep what earlier sets resolved and leave this set unverified.
+                failed = {i: str(exc) for i in remaining}
             for i, message in failed.items():
                 verified[i].clear()
                 remaining[i].isVerified = False
@@ -253,7 +279,7 @@ class VerificationEngine(ABC):
     def _resolve(self, manifest_file, pins) -> None:
         deadline = VERIFICATION_DEADLINE.get()
         if deadline is not None and time.monotonic() >= deadline:
-            raise UnsupportedVerification("Verification timed out")
+            raise VerificationTimeout("Verification timed out")
         with tempfile.TemporaryDirectory(prefix="remediation_verification_") as tmp:
             root = Path(tmp)
             manifest = Path(PurePosixPath(manifest_file.path))

@@ -1,6 +1,8 @@
 import re
 from typing import Any
 
+from packaging.version import InvalidVersion, Version
+
 from ..models.gh.vulnerability_alert import VulnerabilityAlert
 
 SEVERITY_PRIORITY = {
@@ -46,5 +48,19 @@ class PolicyEngine:
     # -------------------------
 
     def highest_fixed_version(self, alerts: list[VulnerabilityAlert]) -> str:
+        """Highest patched version, ordered by PEP 440 so a prerelease ranks below its release.
+
+        Downstream resolvers parse the result with packaging, so parseable versions win;
+        the loose key only orders values when none of them parse.
+        """
         versions = [a.first_patched for a in alerts if a.first_patched]
+        parsed = []
+        for version in versions:
+            try:
+                parsed.append((Version(version), version))
+            except InvalidVersion:
+                continue
+        if parsed:
+            return max(parsed, key=lambda pair: pair[0])[1]
         return max(versions, key=self.version_sort_key) if versions else ""
+

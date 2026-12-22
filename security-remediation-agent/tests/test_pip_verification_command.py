@@ -77,8 +77,11 @@ def test_poetry_conditional_candidate_is_not_silently_verified(tmp_path):
     from src.engines.remediation_verification.verification_engine import UnsupportedVerification
     manifest = tmp_path / 'pyproject.toml'
     manifest.write_text('[tool.poetry.dependencies]\nfoo=[{version="^1",python="<3.10"},{version="^2",python=">=3.10"}]\n')
-    with pytest.raises(UnsupportedVerification, match='conditional'):
+    with pytest.raises(UnsupportedVerification, match='conditional') as error:
         pip_verification_engine.PythonVerificationEngine()._run_poetry_dry_run(manifest, {'foo': '3.0'})
+    message = str(error.value)
+    assert 'multiple conditional constraints' in message
+    assert '^1' in message and 'python="<3.10"' in message and '>=3.10' in message
 
 
 def test_poetry_verification_runs_in_snapshot_and_keeps_original(monkeypatch):

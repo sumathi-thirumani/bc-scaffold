@@ -320,7 +320,7 @@ class NuGetRegistryClient:
         *,
         dependency_paths: list[list[dict[str, str]]] | None = None,
     ) -> list[str]:
-        """List newer same-major parent versions whose declared dependencies avoid the advisory.
+        """List newer parent versions whose declared dependencies avoid the advisory.
 
         Walk only the known vulnerable paths. NuGet picks the lowest version that
         satisfies a range, so each edge resolves to the lowest matching release;
@@ -395,7 +395,7 @@ class NuGetRegistryClient:
         parent_key = parent.casefold()
         candidates, prereleases = [], []
         for release in metadata.get(parent_key, ()):
-            if release.version <= current or release.version.major != current.major:
+            if release.version <= current:
                 continue
             expansions = 0
             if safe(parent_key, release, frozenset()):

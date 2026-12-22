@@ -38,7 +38,7 @@ Trace the current dependency graph to report installed versions, direct dependen
 | npm | Read the dependency tree from `package.json` and `package-lock.json` using the npm CLI. |
 | Yarn | Classic traverses the full `yarn list` graph from declared dependencies, resolving hoisted references with exact versions. Berry uses `yarn why`. Intermediate dependencies remain in paths rather than becoming upgrade targets. |
 | pip | Resolve requirements into a pip dry-run report and reconstruct dependency paths from package metadata. |
-| Poetry | Trace locked dependency paths from `pyproject.toml` and `poetry.lock`; markers are not evaluated. |
+| Poetry | Trace locked dependency paths from `pyproject.toml` and `poetry.lock`; one occurrence per locked version. |
 | NuGet | Restore staged projects and read dependency paths per target framework from `obj/project.assets.json`. |
 
 Commands used in temporary snapshots (`<packages>` and paths are supplied by the workflow):
@@ -75,7 +75,7 @@ python -m pip install --dry-run --ignore-installed --report <report.json> -r <re
 
 #### Poetry
 
-Reads the dependency graph from `poetry.lock` (each locked package lists its own dependencies, so requirers are found by reversing them) and direct dependencies from `pyproject.toml`. No Poetry, uv or network access is needed, and nothing is installed. Markers and extras are not evaluated.
+Reads the graph from `poetry.lock` and direct dependencies from `pyproject.toml`; no Poetry, uv or network needed. Constraints and Python markers are matched with `poetry-core`, giving one occurrence per locked version. Marker checks are skipped when the project Python is unknown; extras are not evaluated. Ambiguous edges are flagged, and expansion is capped (200 paths, 100,000 steps).
 
 #### NuGet
 
@@ -167,5 +167,5 @@ Uses the NuGet registry APIs listed under recommendation resolvers; no reviewer 
 
 ## Verification engines
 
-After review and grouping, verification resolves proposed upgrades together per project using npm or Yarn Classic installs, `uv pip compile`, or `dotnet restore`. Supported verification formats are narrower than relationship-resolution support. See [remediation verification](src/engines/remediation_verification/README.md) for commands, candidate rules, and limits.
+After review and grouping, verification resolves proposed upgrades together per project using npm or Yarn installs, `uv pip compile`, `poetry update --dry-run`, or `dotnet restore`. Supported verification formats are narrower than relationship-resolution support. See [remediation verification](src/engines/remediation_verification/README.md) for commands, candidate rules, and limits.
 

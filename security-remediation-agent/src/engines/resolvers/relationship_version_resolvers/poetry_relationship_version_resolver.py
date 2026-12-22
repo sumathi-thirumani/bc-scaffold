@@ -1,9 +1,11 @@
-"""Resolve Poetry dependency paths from the lockfile, with Poetry as a fallback.
+"""Resolve Poetry dependency paths from the lockfile alone.
 
-Every locked package lists its own dependencies, so the requirers of a package are
-found by reversing those edges when Poetry is unavailable or its output cannot be
-used. Full fallback paths are built by walking requirers upward until a directly
-declared package is reached. Fallback markers and extras are not evaluated.
+Every locked package lists its own dependencies, so requirers are found by reversing
+those edges. Each locked version of a package is its own node: an edge points at the
+locked versions its constraint allows (``poetry-core`` constraint matching), and edges
+or declarations whose python markers are false for the project Python are skipped.
+Edges that cannot be pinned to one version are attached to every candidate and the
+occurrence is flagged ``ambiguous``. Non-python markers and extras are not evaluated.
 """
 
 from __future__ import annotations
@@ -11,16 +13,13 @@ from __future__ import annotations
 import logging
 import os
 import re
-import shutil
-import subprocess
-import tempfile
 from collections import defaultdict
 from collections.abc import Iterable
-from pathlib import Path
 from typing import Any
 
 from packaging.requirements import InvalidRequirement, Requirement
-from ....utils.subprocess_env import minimal_subprocess_env
+from poetry.core.constraints.version import Version, parse_constraint
+from poetry.core.version.markers import parse_marker
 
 try:
     import tomllib
@@ -32,7 +31,9 @@ logger = logging.getLogger(__name__)
 # Names are only used for lookups, but invalid ones are still ignored.
 _PACKAGE_NAME = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$")
 MAX_PATHS_PER_TARGET = 200
-SETUP_TIMEOUT_SECONDS = 300
+MAX_EXPANSIONS_PER_TARGET = 100_000
+
+Node = tuple[str, str | None]
 
 
 def normalize(name: str) -> str:
@@ -45,10 +46,11 @@ def _declaration(value: Any) -> dict[str, Any]:
         return {
             "version": value.get("version", "*"),
             "markers": value.get("markers") or value.get("marker"),
+            "python": value.get("python"),
             "extras": sorted(extras) if isinstance(extras, list) else [],
         }
     if isinstance(value, str):
-        return {"version": value, "markers": None, "extras": []}
+        return {"version": value, "markers": None, "python": None, "extras": []}
     raise ValueError(f"Unsupported dependency declaration: {value!r}")
 
 
@@ -68,6 +70,7 @@ def direct_declarations(project: dict[str, Any]) -> dict[str, list[dict[str, Any
             roots[normalize(parsed.name)].append({
                 "version": str(parsed.specifier) or "*",
                 "markers": str(parsed.marker) if parsed.marker else None,
+                "python": None,
                 "extras": sorted(parsed.extras),
                 "origin": origin,
             })
@@ -102,11 +105,21 @@ def direct_declarations(project: dict[str, Any]) -> dict[str, list[dict[str, Any
     return dict(roots)
 
 
+def _allows(constraint: str | None, version: str | None) -> bool | None:
+    """Whether the constraint allows the version; None when it cannot be decided."""
+    if not version:
+        return None
+    try:
+        return bool(parse_constraint(constraint or "*").allows(Version.parse(version)))
+    except Exception:  # noqa: BLE001 - poetry-core raises several unrelated error types
+        return None
+
+
 class PoetryRelationshipVersionResolver:
     """Identify direct/transitive Poetry dependencies from ``poetry.lock``.
 
     A package absent from the lock is a normal empty result. Results are cached by
-    package name. A package locked at several versions yields ``version=None``.
+    package name and hold one occurrence per locked version.
     """
 
     def __init__(
@@ -121,19 +134,18 @@ class PoetryRelationshipVersionResolver:
             raise ValueError("pyproject.toml and poetry.lock content are required")
         self.python_version = (python_version if python_version is not None
                                else os.environ.get("SECURITY_REMEDIATION_PROJECT_PYTHON", "")).strip()
-        self._environment: tuple[Path, str, dict[str, str]] | None = None
-        self._setup_error = ""
-        self._workdir: tempfile.TemporaryDirectory | None = None
         self.lock_text = lock_text
         self.project_text = project_text
         self.max_paths = max_paths
+        self._marker_env = self._python_environment(self.python_version)
 
         self.declarations = direct_declarations(tomllib.loads(project_text))
         self.direct = set(self.declarations)
         self.locked: dict[str, list[str | None]] = defaultdict(list)
         self.names: dict[str, str] = {}
-        self._requirers: dict[str, list[tuple[str, str, str | None]]] = defaultdict(list)
-        self._edges: dict[tuple[str, str], str | None] = {}
+        self._requirers: dict[Node, list[Node]] = defaultdict(list)
+        self._edges: dict[tuple[Node, Node], str] = {}
+        self._ambiguous_edges: set[tuple[Node, Node]] = set()
         self._results: dict[str, dict[str, Any]] = {}
 
         entries = tomllib.loads(lock_text).get("package", [])
@@ -143,15 +155,66 @@ class PoetryRelationshipVersionResolver:
             if entry.get("version") not in self.locked[key]:
                 self.locked[key].append(entry.get("version"))
         for entry in entries:
-            parent_key = normalize(entry["name"])
+            parent: Node = (normalize(entry["name"]), entry.get("version"))
             for dependency, value in entry.get("dependencies", {}).items():
-                key = normalize(dependency)
+                child_key = normalize(dependency)
                 for item in value if isinstance(value, list) else [value]:
-                    constraint = item.get("version", "*") if isinstance(item, dict) else str(item)
-                    requirer = (entry["name"], entry.get("version"), constraint)
-                    if requirer not in self._requirers[key]:
-                        self._requirers[key].append(requirer)
-                    self._edges.setdefault((parent_key, key), constraint)
+                    self._add_edge(parent, child_key, item)
+
+    @staticmethod
+    def _python_environment(python_version: str) -> dict[str, str] | None:
+        parts = python_version.split(".")
+        if len(parts) < 2 or not all(part.isdigit() for part in parts[:2]):
+            return None
+        full = ".".join((parts + ["0"] * 3)[:3]) if all(part.isdigit() for part in parts) else f"{parts[0]}.{parts[1]}.0"
+        return {"python_version": f"{parts[0]}.{parts[1]}", "python_full_version": full}
+
+    def _python_active(self, markers: str | None, python: str | None) -> bool:
+        """False only when a python marker or ``python`` key is known to exclude the project Python."""
+        if self._marker_env is None:
+            return True
+        if python and _allows(python, self._marker_env["python_full_version"]) is False:
+            return False
+        if markers:
+            try:
+                return bool(parse_marker(markers).only("python_version", "python_full_version")
+                            .validate(self._marker_env))
+            except Exception:  # noqa: BLE001 - invalid markers must not drop the edge
+                logger.debug("Could not evaluate marker %r", markers)
+        return True
+
+    def _add_edge(self, parent: Node, child_key: str, item: Any) -> None:
+        if isinstance(item, dict):
+            constraint = item.get("version", "*")
+            if not self._python_active(item.get("markers"), item.get("python")):
+                return
+        else:
+            constraint = str(item)
+        versions = self.locked.get(child_key, [])
+        matches = [version for version in versions if _allows(constraint, version)]
+        if not matches:
+            matches = list(versions)
+        for version in matches:
+            child: Node = (child_key, version)
+            if parent not in self._requirers[child]:
+                self._requirers[child].append(parent)
+            self._edges.setdefault((parent, child), constraint)
+            if len(matches) > 1:
+                self._ambiguous_edges.add((parent, child))
+
+    def _direct_versions(self, key: str) -> tuple[set[str | None], bool]:
+        """Locked versions of a directly declared package, and whether that was a guess."""
+        versions = self.locked.get(key, [])
+        declarations = self.declarations.get(key, [])
+        if not declarations:
+            return set(), False
+        active = [item for item in declarations
+                  if self._python_active(item.get("markers"), item.get("python"))] or declarations
+        matched = {version for version in versions
+                   if any(_allows(item["version"], version) for item in active)}
+        if matched:
+            return matched, False
+        return set(versions), len(versions) > 1
 
     def resolve(self, target: str) -> dict[str, Any]:
         key = normalize(target)
@@ -170,141 +233,81 @@ class PoetryRelationshipVersionResolver:
             elif key not in self.locked:
                 self._results[key] = {"package": target, "occurrences": []}
             else:
-                result = self._build(key)
-                occurrence = result['occurrences'][0]
-                if result['version'] is None or not occurrence['paths']:
-                    try:
-                        version, _ = self._poetry_details(target, key)
-                        if result['version'] is None:
-                            occurrence['version'] = result['version'] = version
-                            for path in occurrence['paths']:
-                                path[-1]['version'] = version
-                            occurrence['resolution_scope'] = 'poetry show version; poetry.lock dependency graph; markers not evaluated'
-                    except (OSError, ValueError, subprocess.SubprocessError) as exc:
-                        logger.warning('Poetry fallback lookup failed for %s; retaining lockfile results: %s', target, exc)
-                self._results[key] = result
+                self._results[key] = self._build(key)
 
-    def _setup_environment(self) -> tuple[Path, str, dict[str, str]]:
-        """Create one venv at the project Python with Poetry installed, reused for every lookup."""
-        if self._environment:
-            return self._environment
-        if self._setup_error:
-            raise ValueError(self._setup_error)
-        try:
-            uv = shutil.which('uv')
-            if not uv:
-                raise ValueError('uv is required to create the Poetry environment')
-            self._workdir = tempfile.TemporaryDirectory(prefix='poetry_relationship_')
-            root = Path(self._workdir.name)
-            (root / 'pyproject.toml').write_text(self.project_text, encoding='utf-8')
-            (root / 'poetry.lock').write_text(self.lock_text, encoding='utf-8')
-            venv = root / '.venv'
-            bin_dir = venv / ('Scripts' if os.name == 'nt' else 'bin')
-            env = minimal_subprocess_env({'VIRTUAL_ENV': str(venv),
-                                          'PATH': f'{bin_dir}{os.pathsep}{os.environ.get("PATH", "")}',
-                                          'POETRY_NO_INTERACTION': '1'})
-            create = [uv, 'venv', str(venv)] + (['--python', self.python_version] if self.python_version else [])
-            python = bin_dir / ('python.exe' if os.name == 'nt' else 'python')
-            for command in (create, [uv, 'pip', 'install', '--python', str(python), 'poetry']):
-                done = subprocess.run(command, cwd=root, capture_output=True, text=True, encoding='utf-8',
-                                      errors='replace', timeout=SETUP_TIMEOUT_SECONDS, env=env)
-                if done.returncode:
-                    raise ValueError(f'{" ".join(command[:3])} exited {done.returncode}: {done.stderr.strip()[:500]}')
-            exe = bin_dir / ('poetry.exe' if os.name == 'nt' else 'poetry')
-            self._environment = (root, str(exe), env)
-        except (OSError, ValueError, subprocess.SubprocessError) as exc:
-            self._setup_error = f'Poetry environment setup failed: {exc}'
-            raise ValueError(self._setup_error) from exc
-        return self._environment
-
-    def _poetry_details(self, target: str, target_key: str) -> tuple[str, set[str]]:
-        root, executable, env = self._setup_environment()
-        result = subprocess.run(
-            [executable, 'show', target, '--no-ansi', '--no-interaction'],
-            cwd=root, capture_output=True, text=True, encoding='utf-8', errors='replace',
-            timeout=60, env=env,
-        )
-        if result.returncode:
-            raise ValueError(f'poetry show exited {result.returncode}: {result.stderr.strip()[:500]}')
-        lines = result.stdout.splitlines()
-        fields = {}
-        for line in lines:
-            match = re.match(r'^\s*(name|version)\s*:\s*(\S+)', line, re.IGNORECASE)
-            if match:
-                fields[match.group(1).lower()] = match.group(2)
-        version = fields.get('version')
-        if normalize(fields.get('name', '')) != target_key or not version or version not in self.locked[target_key]:
-            raise ValueError('unrecognized poetry show output')
-        parents = set()
-        in_required_by = False
-        for line in lines:
-            if line.strip().lower() == 'required by':
-                in_required_by = True
-            elif in_required_by:
-                match = re.match(r'^\s*-\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s+', line)
-                if match:
-                    parent = normalize(match.group(1))
-                    if (parent, target_key) not in self._edges:
-                        raise ValueError('poetry parent does not match the lockfile')
-                    parents.add(parent)
-                elif line.strip():
-                    raise ValueError('unrecognized poetry required-by output')
-        if not in_required_by and target_key not in self.direct and self._requirers.get(target_key):
-            raise ValueError('poetry output has no required-by section for a transitive package')
-        return version, parents
-
-    def _version(self, key: str) -> str | None:
-        versions = self.locked.get(key, [])
-        return versions[0] if len(versions) == 1 else None
-
-    def _node(self, key: str, constraint: str | None = None) -> dict[str, Any]:
-        node: dict[str, Any] = {"package": self.names.get(key, key), "version": self._version(key)}
+    def _node(self, node: Node, constraint: str | None = None) -> dict[str, Any]:
+        rendered: dict[str, Any] = {"package": self.names.get(node[0], node[0]), "version": node[1]}
         if constraint is not None:
-            node["dependency_conditions"] = [{"version": constraint}]
-        return node
+            rendered["dependency_conditions"] = [{"version": constraint}]
+        return rendered
 
     def _build(self, target_key: str) -> dict[str, Any]:
-        paths: list[list[str]] = []
+        direct_versions, direct_guess = self._direct_versions(target_key)
+        versions = self.locked[target_key]
+        occurrences = [self._occurrence((target_key, version), direct_versions, direct_guess)
+                       for version in versions]
+        return {
+            "package": self.names.get(target_key, target_key),
+            "version": versions[0] if len(versions) == 1 else None,
+            "occurrences": occurrences,
+        }
+
+    def _is_direct(self, node: Node) -> bool:
+        return node[1] in self._direct_versions(node[0])[0]
+
+    def _occurrence(self, target: Node, direct_versions: set[str | None], direct_guess: bool) -> dict[str, Any]:
+        is_root = target[1] in direct_versions
+        paths: list[list[Node]] = []
         truncated = False
-        pending: list[tuple[str, ...]] = [(target_key,)]
+        expansions = 0
+        pending: list[tuple[Node, ...]] = [(target,)]
         while pending:
             reverse_path = pending.pop()
             current = reverse_path[-1]
-            is_direct = current in self.direct
-            if is_direct:
+            direct = is_root if current == target else self._is_direct(current)
+            if direct:
                 paths.append(list(reversed(reverse_path)))
                 if len(paths) >= self.max_paths:
                     truncated = bool(pending)
                     break
             # A direct ancestor ends its path; only the target also looks upward.
-            if is_direct and current != target_key:
+            if direct and current != target:
                 continue
-            for name, _, _ in sorted(self._requirers.get(current, []), key=lambda parent: parent[0], reverse=True):
-                parent_key = normalize(name)
-                if parent_key not in reverse_path:
-                    pending.append((*reverse_path, parent_key))
+            for parent in sorted(self._requirers.get(current, []), key=lambda node: (node[0], node[1] or ""),
+                                 reverse=True):
+                if parent in reverse_path:
+                    continue
+                expansions += 1
+                if expansions > MAX_EXPANSIONS_PER_TARGET:
+                    truncated = True
+                    pending = []
+                    break
+                pending.append((*reverse_path, parent))
+        if truncated:
+            logger.warning("Dependency paths for %s %s were truncated", self.names.get(target[0], target[0]), target[1])
 
-        path_details = []
+        rendered_paths = []
+        ambiguous = direct_guess
         for path in paths:
             rendered = [self._node(path[0])]
             for parent, child in zip(path, path[1:], strict=False):
                 rendered.append(self._node(child, self._edges.get((parent, child))))
-            path_details.append(rendered)
-        introducers = {
-            path[0]: self._node(path[0]) for path in paths if path[0] != target_key
-        }
-        target_name = self.names.get(target_key, target_key)
-        version = self._version(target_key)
-        occurrence = {
-            "package": target_name,
-            "version": version,
-            "introducers": [introducers[key] for key in sorted(introducers)],
-            "is_root": target_key in self.direct,
-            "paths": path_details,
+                ambiguous = ambiguous or (parent, child) in self._ambiguous_edges
+            rendered_paths.append(rendered)
+        introducers = {path[0]: self._node(path[0]) for path in paths if path[0] != target}
+        occurrence: dict[str, Any] = {
+            "package": self.names.get(target[0], target[0]),
+            "version": target[1],
+            "introducers": [introducers[node] for node in sorted(introducers, key=lambda n: (n[0], n[1] or ""))],
+            "is_root": is_root,
+            "paths": rendered_paths,
             "paths_truncated": truncated,
-            "declared_in": sorted({
-                declaration["origin"] for declaration in self.declarations.get(target_key, [])
-            }),
-            "resolution_scope": "poetry.lock dependency graph; markers not evaluated",
+            "declared_in": sorted({item["origin"] for item in self.declarations.get(target[0], [])}),
+            "resolution_scope": "poetry.lock dependency graph; python markers and constraints evaluated; "
+                                "other markers not evaluated",
         }
-        return {"package": target_name, "version": version, "occurrences": [occurrence]}
+        if ambiguous:
+            occurrence["ambiguous"] = True
+            logger.warning("Dependency paths for %s %s include edges that match several locked versions",
+                           occurrence["package"], target[1])
+        return occurrence

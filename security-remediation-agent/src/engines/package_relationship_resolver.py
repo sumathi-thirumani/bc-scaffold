@@ -10,8 +10,8 @@ from packaging.version import InvalidVersion, Version
 
 from ..models.security_package_triage import (
     OccurrenceClassification,
-    TransistiveOccurances,
-    TransistiveSourcePackage,
+    TransitiveOccurrences,
+    TransitiveSourcePackage,
 )
 from ..models.security_remediation_constants import SecurityRemediationConstants
 from ..models.security_remediation_cache import SecurityRemediationCache
@@ -21,6 +21,8 @@ from .resolver_factory import RelationshipResolverFactory
 logger = logging.getLogger(__name__)
 # Ecosystems whose transitive introducers can be resolved from repository files.
 TRANSITIVE_RESOLVABLE_ECOSYSTEMS = SecurityRemediationConstants.SUPPORTED_ECOSYSTEMS
+# Lockfile kinds whose resolver result is authoritative for direct vs transitive.
+LOCKFILE_CLASSIFIED_KINDS = {"npm", "pip", "poetry", "uv", "yarn"}
 class PackageRelationshipResolver:
     """Enrich triage items with resolved versions, roots and introducer paths.
 
@@ -120,29 +122,51 @@ class PackageRelationshipResolver:
                     item.package, lock_path, exc,
                 )
                 continue
-            root = self._root_status(resolver, result, item.package)
-            if root is not None and kind in {"npm", "pip"}:
+            if result.get("complete") is False:
+                logger.warning(
+                    "Dependency paths for %s may be incomplete; restore failed for: %s",
+                    item.package,
+                    "; ".join(
+                        f"{error['project']}: {str(error['error'])[:200]}"
+                        for error in result.get("errors", [])
+                    ),
+                )
+            root = self._root_status(resolver, result, item)
+            if root is not None and kind in LOCKFILE_CLASSIFIED_KINDS:
                 item.istransitive = not root
             self._add_transitive_occurrences(
                 item,
                 result,
                 lock_path,
-                vulnerable_range=item.vulnerablility_version_range,
-                fixed_version=item.vulnerablility_fixed_version,
+                vulnerable_range=item.vulnerability_version_range,
+                fixed_version=item.vulnerability_fixed_version,
                 non_root_only=False if kind in {"npm", "pip"} else not item.istransitive,
             )
 
     @staticmethod
-    def _root_status(resolver, result: dict | None, package: str) -> bool | None:
-        """``True`` if the lockfile shows ``package`` as a root dependency, ``False`` if it
-        is present only under other packages, ``None`` when the lockfile lacks it."""
+    def _root_status(resolver, result: dict | None, item) -> bool | None:
+        """``True`` if the lockfile shows the package as a root dependency, ``False`` if it
+        is present only under other packages, ``None`` when the lockfile lacks it.
+        When several versions are locked, only those in an advisory's affected range
+        decide, so a root copy of a fixed version cannot hide a transitive vulnerable one."""
+        package = item.package
         if not result:
             return None
         if "occurrences" in result:
             occurrences = result["occurrences"]
             if not occurrences:
                 return None
-            return any(occurrence.get("is_root") for occurrence in occurrences)
+            advisories = PackageRelationshipResolver._advisories(item)
+            affected = [
+                occurrence for occurrence in occurrences
+                if any(
+                    PackageRelationshipResolver._is_vulnerable_occurrence(
+                        occurrence.get("version"), affected_range, patched_version,
+                    )
+                    for affected_range, patched_version in advisories
+                )
+            ]
+            return any(occurrence.get("is_root") for occurrence in affected or occurrences)
         if not result.get("version"):
             return None
         return any(
@@ -292,7 +316,7 @@ class PackageRelationshipResolver:
         fixed_version: str | None = None,
         non_root_only: bool = False,
     ) -> None:
-        """Translate a resolver result into ``TransistiveOccurances`` on ``item``.
+        """Translate a resolver result into ``TransitiveOccurrences`` on ``item``.
         Occurrences covered by any advisory are recorded, so unrelated (already-fixed or
         never-vulnerable) installations of the same package elsewhere in the
         tree don't flood the occurrence list. With ``non_root_only`` (direct items) the
@@ -322,8 +346,8 @@ class PackageRelationshipResolver:
             # Python lockfiles contain one resolved version even when no nested copy exists.
             if not item.current_version and result.get("version"):
                 item.current_version = result["version"]
-            # Only npm can nest a second copy of a direct package; Python lockfiles
-            # hold one version per package, so they contribute nothing here.
+            # Only npm and multi-version lockfiles (Poetry, uv) can hold a second copy of a
+            # direct package; pip lockfiles contribute nothing here.
             target = canonicalize_name(item.package)
             occurrences = [
                 occurrence for occurrence in occurrences
@@ -335,10 +359,8 @@ class PackageRelationshipResolver:
             ]
         # Evaluate each advisory separately so missing/unparseable ranges
         # use their own fixed-version fallback, not another advisory's range.
-        advisories = [
-            (alert.vulnerable_range, alert.first_patched)
-            for alert in item.vulnerabilities
-        ] or [(vulnerable_range, fixed_version)]
+        advisories = PackageRelationshipResolver._advisories(
+            item, vulnerable_range, fixed_version)
         for occurrence in occurrences:
             if not any(
                 PackageRelationshipResolver._is_vulnerable_occurrence(
@@ -348,13 +370,13 @@ class PackageRelationshipResolver:
             ):
                 continue
             introducers = [
-                TransistiveSourcePackage(
+                TransitiveSourcePackage(
                     package=introducer["package"],
                     version=introducer.get("version") or "",
                 )
                 for introducer in occurrence.get("introducers", [])
             ]
-            transitive_occurrence = TransistiveOccurances(
+            transitive_occurrence = TransitiveOccurrences(
                 package=item.package,
                 version=occurrence.get("version") or "",
                 introducers=introducers,
@@ -371,7 +393,7 @@ class PackageRelationshipResolver:
             if transitive_occurrence not in item.transitive_dependency_occurrences:
                 item.transitive_dependency_occurrences.append(transitive_occurrence)
     @staticmethod
-    def _dependency_paths(raw_paths) -> list[list[TransistiveSourcePackage]]:
+    def _dependency_paths(raw_paths) -> list[list[TransitiveSourcePackage]]:
         paths = []
         for raw_path in raw_paths:
             path = []
@@ -384,7 +406,7 @@ class PackageRelationshipResolver:
                     break
                 if not name:
                     break
-                path.append(TransistiveSourcePackage(
+                path.append(TransitiveSourcePackage(
                     package=name,
                     version=version,
                 ))
@@ -392,6 +414,14 @@ class PackageRelationshipResolver:
                 if path:
                     paths.append(path)
         return paths
+
+    @staticmethod
+    def _advisories(item, vulnerable_range=None, fixed_version=None) -> list[tuple]:
+        return [
+            (alert.vulnerable_range, alert.first_patched)
+            for alert in item.vulnerabilities
+        ] or [(vulnerable_range or item.vulnerability_version_range,
+               fixed_version or item.vulnerability_fixed_version)]
 
     @staticmethod
     def _is_vulnerable_occurrence(

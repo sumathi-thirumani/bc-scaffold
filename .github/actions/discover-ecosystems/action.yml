@@ -38,6 +38,18 @@ outputs:
   yarn_version:
     description: Resolved Yarn version.
     value: ${{ steps.resolve.outputs.yarn_version }}
+  python_declared:
+    description: Python version or constraint declared by the project (empty when none).
+    value: ${{ steps.resolve.outputs.python_declared }}
+  node_declared:
+    description: Node.js version or constraint declared by the project (empty when none).
+    value: ${{ steps.resolve.outputs.node_declared }}
+  dotnet_declared:
+    description: .NET SDK version declared in global.json (empty when none).
+    value: ${{ steps.resolve.outputs.dotnet_declared }}
+  yarn_declared:
+    description: Yarn version declared in packageManager (empty when none).
+    value: ${{ steps.resolve.outputs.yarn_declared }}
 
 runs:
   using: composite
@@ -230,6 +242,10 @@ runs:
           echo "dotnet_version=$dotnet_version"
           echo "dotnet_target_framework=$dotnet_tfm"
           echo "yarn_version=$yarn_version"
+          echo "python_declared=$python_declared"
+          echo "node_declared=$node_declared"
+          echo "dotnet_declared=$dotnet_declared"
+          echo "yarn_declared=$yarn_declared"
         } >> "$GITHUB_OUTPUT"
 
         row() { # label, detected, version used, status

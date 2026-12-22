@@ -28,9 +28,10 @@ class NpmRelationshipVersionResolver:
     --package-lock-only --json`` to interpret the lockfile and return a tree
     without installing packages or changing repository files.
 
-    ``prefetch`` should receive every target up front; ``resolve`` on an unseen
-    target runs npm once for it. Failed targets remain uncached and can be retried;
-    a single-target lookup raises if npm cannot resolve it.
+    ``prefetch`` should receive every target up front and never raises: a target npm
+    cannot resolve is recorded as failed without affecting the others. ``resolve``
+    raises ``SubprocessError`` for a failed target, so callers can tell "npm failed"
+    from "package absent" (empty ``occurrences``).
     """
 
     def __init__(
@@ -50,14 +51,20 @@ class NpmRelationshipVersionResolver:
             raise OSError("npm executable not found")
         self.timeout_seconds = timeout_seconds
         self._results: dict[str, dict[str, Any]] = {}
+        self._errors: dict[str, str] = {}
 
     def resolve(self, target: str) -> dict[str, Any]:
-        if target not in self._results:
+        if target not in self._results and target not in self._errors:
             self.prefetch([target])
-        return self._results.get(target) or {"package": target, "occurrences": []}
+        if target in self._errors:
+            raise subprocess.SubprocessError(f"Cannot resolve npm dependency {target}: {self._errors[target]}")
+        return self._results[target]
 
     def prefetch(self, names: Iterable[str]) -> None:
-        targets = [name for name in dict.fromkeys(names) if name not in self._results]
+        targets = [
+            name for name in dict.fromkeys(names)
+            if name not in self._results and name not in self._errors
+        ]
         valid = []
         for name in targets:
             if NPM_PACKAGE_NAME.match(name):
@@ -77,8 +84,7 @@ class NpmRelationshipVersionResolver:
                     tree = self._run_npm_ls(directory, [name])
                 except (subprocess.SubprocessError, OSError) as exc:
                     logger.error("Cannot resolve npm dependency %s: %s", name, exc)
-                    if len(valid) == 1:
-                        raise
+                    self._errors[name] = str(exc)
                     continue
                 matches = self._collect(tree, {name})
                 self._results[name] = self._build_result(name, matches.get(name, []))

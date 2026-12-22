@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import re
 from dataclasses import dataclass, field
 from urllib.parse import quote
 
@@ -27,18 +29,26 @@ RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 MAX_EXPANSIONS = 500
 MAX_DEPTH = 64
 # Markers are evaluated across these environments; a release must be safe in each.
-MARKER_ENVIRONMENTS = [
+def _marker_environments(python_version: str | None) -> list[dict[str, str]]:
+    if python_version:
+        if not re.fullmatch(r"\d+\.\d+(?:\.\d+)?", python_version):
+            raise ValueError(f"Invalid detected project Python version: {python_version!r}")
+        parts = python_version.split(".")
+        versions = [(f"{parts[0]}.{parts[1]}", python_version if len(parts) == 3 else f"{python_version}.0")]
+    else:
+        versions = [(f"3.{minor}", f"3.{minor}.0") for minor in range(9, 14)]
+    return [
     {
-        "python_version": f"3.{minor}",
-        "python_full_version": f"3.{minor}.0",
+        "python_version": version,
+        "python_full_version": full_version,
         "sys_platform": sys_platform,
         "platform_system": system,
         "os_name": "nt" if sys_platform == "win32" else "posix",
         "extra": "",
     }
-    for minor in range(9, 14)
+    for version, full_version in versions
     for sys_platform, system in (("linux", "Linux"), ("win32", "Windows"), ("darwin", "Darwin"))
-]
+    ]
 
 
 class PyPiMetadataError(RuntimeError):
@@ -165,9 +175,11 @@ class PyPiMetadataClient:
 class ParentVersionShortlister:
     """Infer safe root upgrades by recursively checking PyPI dependency metadata."""
 
-    def __init__(self, pypi: PyPiMetadataClient, max_candidates: int | None = None):
+    def __init__(self, pypi: PyPiMetadataClient, max_candidates: int | None = None, *, python_version: str | None = None):
         self.pypi = pypi
         self.max_candidates = max_candidates
+        detected = python_version if python_version is not None else os.environ.get("SECURITY_REMEDIATION_PROJECT_PYTHON", "")
+        self.marker_environments = _marker_environments(detected.strip() or None)
 
     async def shortlist(
         self, parent: str, child: str, safe_child_version: str | None,
@@ -178,7 +190,8 @@ class ParentVersionShortlister:
         """Return stable qualifying roots in ascending order, without installing.
 
         Each edge selects the latest stable release satisfying all declarations
-        that apply together in a sampled environment (see MARKER_ENVIRONMENTS).
+        that apply together in a sampled environment. The detected project Python
+        version is used when available; otherwise Python 3.9–3.13 are sampled.
         Extras are not installed. Results are inference, not pip's environment solve.
         Raises PyPiMetadataError when metadata cannot be loaded.
         """
@@ -250,7 +263,7 @@ class ParentVersionShortlister:
             for requirement in relevant:
                 if requirement.url:
                     return None
-            for environment in MARKER_ENVIRONMENTS:
+            for environment in self.marker_environments:
                 active: dict[str, set[str]] = {}
                 for requirement in relevant:
                     if requirement.marker is None or requirement.marker.evaluate(environment):

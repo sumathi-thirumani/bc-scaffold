@@ -97,7 +97,7 @@ test('current triage output produces verified parent criteria, unresolved tracki
       { package: 'unverified', vulnerabilities: [{ severity: 'moderate', cvss: 0 }],
         package_upgrade_recommendations: [{ package: 'unverified', highest_stable_version: '9.0.0' }] },
       { package: 'unresolved', vulnerabilities: [{ severity: 'high', cvss: 0 }] },
-      { package: 'minimatch', current_version: '3.0.4', vulnerablility_fixed_version: '3.1.2',
+      { package: 'minimatch', current_version: '3.0.4', vulnerability_fixed_version: '3.1.2',
         vulnerabilities: [{ severity: 'high', cvss: 0 }],
         package_upgrade_recommendations: [{ package: 'minimatch', minimum_patched_version: '3.1.2' }],
         verified_versions: { minimatch: '3.1.5' } },

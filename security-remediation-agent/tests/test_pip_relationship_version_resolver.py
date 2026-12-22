@@ -217,7 +217,7 @@ async def test_source_dry_run_keeps_starlette_parent_paths(monkeypatch, declared
     tool.get = AsyncMock(side_effect=lambda owner, repo, path, ref: files.get(path))
     item = SecurityPackageTriage(
         package="starlette", ecosystem="pip", manifest_path="api/requirements.txt",
-        istransitive=False, vulnerablility_version_range="<0.51", vulnerablility_fixed_version="0.51",
+        istransitive=False, vulnerability_version_range="<0.51", vulnerability_fixed_version="0.51",
     )
     await PackageRelationshipResolver(manifest_tool=tool).populate("owner", "repo", [item], ref="main")
     assert reports == [("api/requirements.txt", compiled)]
@@ -253,7 +253,7 @@ def test_source_extras_follow_includes_and_comments(include):
 def test_direct_current_version_survives_vulnerability_filtering():
     item = SecurityPackageTriage(
         package="starlette", ecosystem="pip", manifest_path="api/requirements.txt",
-        vulnerablility_version_range="<1.3.1", vulnerablility_fixed_version="1.3.1",
+        vulnerability_version_range="<1.3.1", vulnerability_fixed_version="1.3.1",
     )
     PackageRelationshipResolver._add_transitive_occurrences(item, {"occurrences": [{
         "package": "starlette", "version": "1.3.1", "is_root": True, "introducers": [],

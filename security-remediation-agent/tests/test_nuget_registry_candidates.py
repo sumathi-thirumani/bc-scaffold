@@ -86,7 +86,7 @@ def test_range_parsing(text, expected):
 
 
 @pytest.mark.asyncio
-async def test_lists_ascending_same_major_safe_candidates():
+async def test_lists_ascending_safe_candidates_across_major_versions():
     packages = {
         "app.lib": [leaf("1.0.0", {"Vuln": "1.0.0"}), leaf("1.1.0", {"Vuln": "1.0.0"}),
                     leaf("1.2.0", {"Vuln": "2.0.0"}), leaf("1.3.0", {"Vuln": "[2.0.0,)"}),
@@ -94,9 +94,17 @@ async def test_lists_ascending_same_major_safe_candidates():
         "vuln": VULN,
     }
     result = await select(packages)
-    assert result.qualifying_upgrade_versions == ["1.2.0", "1.3.0"]
+    assert result.qualifying_upgrade_versions == ["1.2.0", "1.3.0", "2.0.0"]
     assert result.candidate_version == "1.2.0"
     assert result.requires_verification
+    from src.models.security_package_triage import PackageUpgradeRecommendation
+    recommendation = PackageUpgradeRecommendation(
+        package="App.Lib", from_version="1.0.0",
+        qualifying_upgrade_versions=result.qualifying_upgrade_versions,
+    )
+    assert recommendation.minimum_patched_version == "1.2.0"
+    assert recommendation.highest_stable_version == "2.0.0"
+    assert recommendation.default_compatible_version == "1.2.0"
 
 
 @pytest.mark.asyncio

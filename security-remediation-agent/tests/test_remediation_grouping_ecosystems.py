@@ -8,7 +8,7 @@ from src.models.security_package_triage import PackageUpgradeRecommendation
 def _transitive(*parents):
     return SecurityPackageTriage(
         package="lodash", ecosystem="npm", istransitive=True,
-        vulnerablility_version_range="<4.17.21", vulnerablility_fixed_version="4.17.21",
+        vulnerability_version_range="<4.17.21", vulnerability_fixed_version="4.17.21",
         package_upgrade_recommendations=[PackageUpgradeRecommendation(
             package=name, from_version="1.0.0", qualifying_upgrade_versions=["1.1.0"],
         ) for name in parents],
@@ -79,11 +79,11 @@ def test_optional_updates_only_join_security_group_for_same_manifest():
     import asyncio
     from types import SimpleNamespace
     from src.agents.remediation_planner_agent import RemediationPlannerAgent
-    from src.models.remediation_plan import RemeditionPackageBundle
+    from src.models.remediation_plan import RemediationPackageBundle
 
     def item(name, path, optional=False):
         return SecurityPackageTriage(package=name, ecosystem="npm", manifest_path=path,
-                                     vulnerablility_version_range="", vulnerablility_fixed_version="",
+                                     vulnerability_version_range="", vulnerability_fixed_version="",
                                      is_update=optional)
     finding = item("vulnerable", "web/package-lock.json")
     included = item("optional", "web/package-lock.json", True)
@@ -91,8 +91,8 @@ def test_optional_updates_only_join_security_group_for_same_manifest():
     isolated = item("isolated", "web/package-lock.json", True)
     planner = RemediationPlannerAgent()
     async def grouping(*args, **kwargs):
-        return [RemeditionPackageBundle(ecosystem="npm", groupName="security", severity="high", packages=[finding, included, other_manifest]),
-                RemeditionPackageBundle(ecosystem="npm", groupName="unrelated", severity="high", packages=[isolated])]
+        return [RemediationPackageBundle(ecosystem="npm", groupName="security", severity="high", packages=[finding, included, other_manifest]),
+                RemediationPackageBundle(ecosystem="npm", groupName="unrelated", severity="high", packages=[isolated])]
     planner._build_remediation_package_bundles = grouping
     plan = asyncio.run(planner.plan([], SimpleNamespace()))
     assert len(plan.remediation_plan_bundles) == 1
@@ -130,7 +130,7 @@ def test_name_patterns_allow_regex_and_exclusions():
 def test_shared_group_keeps_ecosystems_separate(explicit_group):
     packages = [SecurityPackageTriage(
         package=name, ecosystem=ecosystem,
-        vulnerablility_version_range="<2", vulnerablility_fixed_version="2",
+        vulnerability_version_range="<2", vulnerability_fixed_version="2",
     ) for name, ecosystem in [("npm-a", "npm"), ("pip-a", "pip"), ("npm-b", "NPM")]]
     config = {"packageRules": [{
         "matchPackageNames": [package.package for package in packages],
@@ -151,7 +151,7 @@ def test_shared_group_keeps_ecosystems_separate(explicit_group):
 @pytest.mark.parametrize("group_name", [None, ""])
 def test_unnamed_renovate_group_uses_default(group_name):
     package = SecurityPackageTriage(
-        package="a", ecosystem="npm", vulnerablility_version_range="<2", vulnerablility_fixed_version="2",
+        package="a", ecosystem="npm", vulnerability_version_range="<2", vulnerability_fixed_version="2",
     )
     [bundle] = RenovateGroupingEngine.group_packages_by_package_rules([package], {
         "packageRules": [{"matchPackageNames": ["a"], "groupName": group_name}],
@@ -164,7 +164,7 @@ def test_planner_fallback_groups_by_ecosystem_and_upgrade_type():
 
     packages = [SecurityPackageTriage(
         package=name, ecosystem=ecosystem, current_version=current,
-        vulnerablility_version_range="<2", vulnerablility_fixed_version=fixed, severity="high",
+        vulnerability_version_range="<2", vulnerability_fixed_version=fixed, severity="high",
     ) for name, ecosystem, current, fixed in [
         ("major", "npm", "1.0.0", "2.0.0"),
         ("minor", "npm", "1.0.0", "1.1.0"),

@@ -92,7 +92,7 @@ async def async_main() -> None:
     parser.add_argument("--llm-enabled", choices=["true", "false"],
                         help="Group with an Ollama model when there is no Renovate config (env: SECURITY_REMEDIATION_LLM_ENABLED).")
     parser.add_argument("--artifact-output", choices=["true", "false"],
-                        help="Write remediation-plan.json and renovate.json5 (env: SECURITY_REMEDIATION_ARTIFACT_OUTPUT).")
+                        help="Write remediation-plan.json and the Renovate configuration artifact (env: SECURITY_REMEDIATION_ARTIFACT_OUTPUT).")
     args = parser.parse_args(normalize_duplicated_invocation(sys.argv[1:]))
 
     try:

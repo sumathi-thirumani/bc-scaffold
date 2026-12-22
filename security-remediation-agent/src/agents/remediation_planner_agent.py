@@ -5,7 +5,7 @@ from ..llm.grouping_recommendation_agent import GroupingRecommendationAgent
 from ..engines.grouping import (
     DefaultGroupingEngine, LlmGroupingEngine, RenovateGroupingEngine, UpgradeTargetBuilder,
 )
-from ..models.remediation_plan import RemediationPlan, RemeditionPackageBundle
+from ..models.remediation_plan import RemediationPlan, RemediationPackageBundle
 from ..models.security_package_triage import SecurityPackageTriage
 from ..models.security_remediation_context import SecurityRemediationContext
 from ..tools.ecosystem_manifest_tool import ManifestTool
@@ -28,7 +28,7 @@ class RemediationPlannerAgent:
     async def _build_remediation_package_bundles(
         self, triage_items: list[SecurityPackageTriage], repo: dict | None,
         ref: str | None = None,
-    ) -> list[RemeditionPackageBundle]:
+    ) -> list[RemediationPackageBundle]:
         owner = (repo or {}).get("owner")
         name = (repo or {}).get("repo") or (repo or {}).get("name")
         if owner and name:

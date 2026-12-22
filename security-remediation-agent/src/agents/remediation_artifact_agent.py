@@ -54,12 +54,12 @@ class RemediationArtifactAgent:
     for upgrades that passed resolution. Reuse the collected Renovate configuration
     and replace only this generator's rules, preserving user-authored settings."""
     def __init__(self, manifest_tool: ManifestTool | None = None,
-                 output_path: str | Path = "renovate.json5",
+                 output_path: str | Path | None = None,
                  plan_output_path: str | Path = "remediation-plan.json") -> None:
         self.manifest_tool = manifest_tool
-        self.output_path = Path(output_path)
+        self.output_path = Path(output_path) if output_path is not None else None
         self.plan_output_path = Path(plan_output_path)
-        if self.output_path.resolve() == self.plan_output_path.resolve():
+        if self.output_path is not None and self.output_path.resolve() == self.plan_output_path.resolve():
             raise ValueError("Plan and Renovate outputs must use different paths")
 
     async def report(self, remediation_plan: RemediationPlan, repo: dict[str, str], *,
@@ -74,8 +74,8 @@ class RemediationArtifactAgent:
         if self.manifest_tool is None:
             raise ValueError("A collected ManifestTool is required for remediation artifacts")
         ref = ref if ref is not None else repo.get("ref")
-        config = await RenovateGroupingEngine.fetch_renovate_config(
-            owner, repository, ref, manifest_tool=self.manifest_tool.offline())
+        config, source_path = await RenovateGroupingEngine.fetch_renovate_config(
+            owner, repository, ref, manifest_tool=self.manifest_tool.offline(), include_path=True)
         config = config if config is not None else {}
         rules = config.get("packageRules", [])
         if not isinstance(rules, list):
@@ -84,9 +84,12 @@ class RemediationArtifactAgent:
         config["packageRules"] = [rule for rule in rules if not (
             isinstance(rule, dict) and rule.get("description") == GENERATED_DESCRIPTION)]
         config["packageRules"].extend(self._remediation_package_rules(remediation_plan))
-        write_json(self.output_path, config)
-        logger.info("Wrote remediation artifacts: %s and %s", self.plan_output_path, self.output_path)
-        return self.output_path
+        output_path = self.output_path or Path("renovate-artifact") / (source_path or "renovate.json5")
+        if output_path.resolve() == self.plan_output_path.resolve():
+            raise ValueError("Plan and Renovate outputs must use different paths")
+        write_json(output_path, config)
+        logger.info("Wrote remediation artifacts: %s and %s", self.plan_output_path, output_path)
+        return output_path
 
     @staticmethod
     def _remediation_package_rules(remediation_plan):

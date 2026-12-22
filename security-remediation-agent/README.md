@@ -45,7 +45,7 @@ See [Agents and tools](AGENTS_AND_TOOLS.md) for each agent, tool, reviewer, and 
 3. **Triage each package.** Group Dependabot alerts by ecosystem, package name, and manifest path. Preserve advisory details and determine a fixed-version target. Use available dependency graphs to identify installed occurrences and the parents that introduce vulnerable transitive packages. Match existing PRs to upgrade targets. Missing relationship evidence leaves findings unresolved; collection can exclude alerts whose manifests are absent from the repository tree.
 4. **Review candidates.** Select an npm, Python, or .NET reviewer before final grouping. Recommendations retain security-fix evidence and collect compatible upgrade candidates. Reviewers can also add optional non-vulnerable updates. Candidate collection and successful verification are separate steps.
 5. **Build bundles.** Apply the repository's supported Renovate grouping rules when a usable configuration is present. Otherwise, group by ecosystem and upgrade type: major, minor, patch, or unknown. Each bundle carries the highest severity among its packages and retains the original triage evidence.
-6. **Verify upgrades together.** Resolve qualifying candidates for the same declaration manifest together, even across bundles. Duplicate package recommendations must share a qualifying version. Failed candidates can retry at a shared reviewed compatible version alongside accepted upgrades. Verification is not restricted to same-major upgrades. Accepted versions populate `triage.verified_versions[package]`; npm uses successful resolver exit, while Python and NuGet also check the resolved versions.
+6. **Verify upgrades together.** Resolve qualifying candidates per declaration manifest, across bundles. Duplicate recommendations must share a version. Failed candidates can retry at a shared reviewed compatible version alongside accepted upgrades; a conflicting retry fails and keeps the accepted set. Accepted versions populate `triage.verified_versions[package]`. See [Verification scope](#verification-scope).
 7. **Export results.** Write the complete plan, including unresolved findings, to `remediation-plan.json`. Fetch the source Renovate configuration and preserve its user-authored rules while replacing this generator's previous rules. Append exact-version rules only for verified recommendations. Return the plan to the CLI for JSON output.
 
 Code-scanning findings contribute to the collection summary; package triage currently builds its package list from Dependabot alerts.
@@ -60,13 +60,17 @@ The workflow records the dependency path and searches for parent upgrades whose 
 
 Requirements:
 
-- Python 3.10 or newer and [uv](https://docs.astral.sh/uv/).
-- A `GITHUB_TOKEN` with access to the target repository's contents, pull requests, Dependabot alerts, and code-scanning alerts. Organization and repository settings also control alert access.
-- npm and `npx` for npm relationships, review, and verification; Yarn for Yarn relationship analysis; npm/npx runs the pinned Yarn Classic verifier, and Corepack runs Yarn 4 verification.
-- For Python review, `pcu` (pip-check-updates) or `uvx` for requirements, `uvx` for uv projects, and Poetry with `poetry-plugin-up` for Poetry projects. Python verification uses `uv`.
-- The .NET SDK for NuGet relationship resolution and verification. The .NET reviewer uses `dotnet ... package ... --outdated` results from the relationship snapshot when available, otherwise registry APIs.
+- Python 3.10+ and [uv](https://docs.astral.sh/uv/).
+- A `GITHUB_TOKEN` with access to the repository's contents, pull requests, Dependabot alerts, and code-scanning alerts.
+- Only the tools for the target formats:
 
-Only tools for the target formats are needed. See [reviewer commands](AGENTS_AND_TOOLS.md#reviewers) for details. Candidate collection and resolution may require registry access.
+| Ecosystem | Tools |
+| --- | --- |
+| npm / Yarn | npm and `npx`; Yarn for relationships; Corepack for Yarn 4 verification |
+| Python | Review: `pcu` or `uvx` (requirements), `uvx` (uv), `poetry-plugin-up` (Poetry). Verification: `uv`, plus Poetry for Poetry projects |
+| .NET | .NET SDK |
+
+See [reviewer commands](AGENTS_AND_TOOLS.md#reviewers). Candidate collection and resolution may need registry access.
 
 From the repository root, using PowerShell:
 
@@ -85,35 +89,34 @@ The CLI also accepts a GitHub repository URL for `--repo`. Logs go to stderr; th
 
 | Option | Environment variable | Default / purpose |
 | --- | --- | --- |
-| `--owner`, `--repo` | `GITHUB_REPOSITORY=owner/repo` | Required repository coordinates when not supplied by the environment. |
-| `--ref` | `SECURITY_REMEDIATION_REF` | Repository default branch when omitted. |
-| `--ecosystems` | `SECURITY_REMEDIATION_ECOSYSTEMS` | All supported ecosystems; accepts comma-separated names or groups such as `python`, `npm`, and `dotnet`. |
-| `--verification-enabled true\|false` | `SECURITY_REMEDIATION_VERIFICATION_ENABLED` | `true`; run dependency resolution verification. |
-| `--llm-enabled true\|false` | `SECURITY_REMEDIATION_LLM_ENABLED` | `false`; when the repository has no Renovate config, group packages with a local Ollama model instead of the ecosystem/upgrade-type default. Falls back to the default if the model fails. |
+| `--owner`, `--repo` | `GITHUB_REPOSITORY=owner/repo` | Required repository. |
+| `--ref` | `SECURITY_REMEDIATION_REF` | Default branch. |
+| `--ecosystems` | `SECURITY_REMEDIATION_ECOSYSTEMS` | All; comma-separated names or groups (`python`, `npm`, `dotnet`). |
+| `--verification-enabled true\|false` | `SECURITY_REMEDIATION_VERIFICATION_ENABLED` | `true`; resolution verification. |
+| `--llm-enabled true\|false` | `SECURITY_REMEDIATION_LLM_ENABLED` | `false`; local Ollama grouping when no Renovate config exists. |
+| `llm_verification_suggestions_enabled` (config / workflow input) | `SECURITY_REMEDIATION_LLM_VERIFICATION_SUGGESTIONS_ENABLED` | `true`; advice for failed upgrades (needs LLM enabled; never aborts the run). |
 | `--artifact-output true\|false` | `SECURITY_REMEDIATION_ARTIFACT_OUTPUT` | `true`; write plan and Renovate files. |
 
-CLI values override environment settings. With artifact output enabled, files are written in the **current working directory**. Run from a directory where generating or replacing `renovate.json5` and `remediation-plan.json` is intended. The Renovate output is generated from the target repository's configuration; it is not a merge with an arbitrary local file of the same name. JSON output on stdout is returned even when file output is disabled.
+CLI values override environment settings. Artifacts are written to the **current working directory**, so run from a directory where replacing `renovate.json5` and `remediation-plan.json` is intended. Stdout JSON is returned even when file output is disabled.
 
-## Outputs and downstream use
+## Outputs
 
-| Output | Contents | Consumer |
-| --- | --- | --- |
-| `remediation-plan.json` | Bundles, package findings, advisories, dependency occurrences, PR matches, recommendations, verification results, and summary | Reviewers and downstream automation |
-| `renovate.json5` | Source configuration plus exact-version rules for verified recommendations; serialized as JSON, which is valid JSON5 | Renovate, after the configuration is integrated into the target repository |
-| stdout | Serialized returned remediation plan | CLI callers and workflow steps |
+- `remediation-plan.json` and stdout: the full plan, including findings, advisories, occurrences, PR matches, recommendations, and verification results.
+- `renovate.json5`: the repository's Renovate config plus exact-version rules for verified recommendations.
 
-The Python CLI writes local artifacts. Publishing configuration, creating tracking issues, and running Renovate are downstream actions. See the repository's [GitHub remediation workflow](../.github/workflows/security-vulnerability-remediation.yml) and [issue creation script](../.github/scripts/security-remediation/create-issues.js) for the surrounding integration.
+The CLI only writes local files. Publishing configuration, creating tracking issues, and running Renovate are downstream; see the [workflow](../.github/workflows/security-vulnerability-remediation.yml) and [issue script](../.github/scripts/security-remediation/create-issues.js).
 
 ## Verification scope
 
 | Project format | Resolution check |
 | --- | --- |
-| npm manifests with available lockfile | Lockfile-only `npm install` in a disposable snapshot; only strict peer resolution produces verified versions. Legacy mode is diagnostic only |
+| npm manifests with available lockfile | Lockfile-only `npm install --legacy-peer-deps` in a disposable snapshot; peer compatibility is not checked and this is recorded in the notes |
 | Standalone Yarn Classic projects | Script-free install using the exact declared Yarn 1.x version (1.22.22 by default), followed by installed-version checks |
 | Supported standalone Yarn 4 projects | Corepack lockfile-only resolution using the exact declared Yarn version, followed by lockfile version checks |
 | Python requirements and supported PEP 621 projects | Joint `uv pip compile` resolution with `--only-binary :all:` and exact-version output checks |
 | NuGet projects with inline package versions or overrides | `dotnet restore` with NU1605/NU1608 treated as errors, followed by resolved-version checks |
-| Native Poetry, uv workspaces, Yarn 2/3 and Yarn workspaces, pnpm-native projects, and NuGet central versions without inline overrides | Verification unsupported; candidate collection is independent |
+| Legacy `[tool.poetry.dependencies]` projects with `poetry.lock` | `poetry update <packages> --dry-run` in a disposable snapshot with directly declared candidates pinned; a zero exit is the success signal |
+| Native uv workspaces with `uv.lock`, Yarn 2/3 and Yarn workspaces, pnpm-native projects, and NuGet central versions without inline overrides | Verification unsupported unless a dedicated engine applies (uv workspaces use `uv lock --dry-run`); candidate collection is independent |
 
 Verification stages one declaration manifest and its available lockfile; workspace siblings, local dependencies, shared build files, and private registry configuration are not staged. It can use the network and download metadata or binary distributions. Checks reflect the runner's platform and runtime. Verification does not execute application builds or tests or independently rescan advisories. Missing tools, unsupported formats, conflicting candidates, or failed resolution leave recommendations unverified.
 

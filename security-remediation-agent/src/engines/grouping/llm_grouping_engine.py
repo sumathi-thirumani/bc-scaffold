@@ -2,7 +2,7 @@
 import logging
 
 from ...llm.grouping_recommendation_agent import GroupingRecommendationAgent
-from ...models.remediation_plan import RemeditionPackageBundle
+from ...models.remediation_plan import RemediationPackageBundle
 from ...models.security_package_triage import SecurityPackageTriage
 from .default_grouping_engine import DefaultGroupingEngine
 from .target_partition import partition_finding
@@ -26,7 +26,7 @@ class LlmGroupingEngine:
     @classmethod
     async def group_packages(
         cls, triage_items: list[SecurityPackageTriage], recommender: GroupingRecommendationAgent,
-    ) -> list[RemeditionPackageBundle]:
+    ) -> list[RemediationPackageBundle]:
         recommendations = await recommender.recommend(triage_items)
         group_of: dict[str, str] = {}
         for group in recommendations.groups:
@@ -52,7 +52,7 @@ class LlmGroupingEngine:
                 else:
                     grouped.setdefault((ecosystem, name), []).append(view)
 
-        bundles = [RemeditionPackageBundle(
+        bundles = [RemediationPackageBundle(
             ecosystem=ecosystem, groupName=name,
             severity=DefaultGroupingEngine.bundle_severity(members),
             packages=sorted(members, key=lambda item: (item.package.casefold(), item.manifest_path or "")),

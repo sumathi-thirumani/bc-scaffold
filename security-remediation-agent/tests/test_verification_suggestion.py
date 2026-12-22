@@ -2,7 +2,7 @@ import asyncio
 import json
 
 from src.llm.verification_suggestion import VerificationSuggestionAgent, MAX_GROUPS
-from src.models.remediation_plan import RemediationPlan, RemeditionPackageBundle
+from src.models.remediation_plan import RemediationPlan, RemediationPackageBundle
 
 
 class Client:
@@ -16,10 +16,10 @@ class Client:
 
 def test_suggestion_is_once_per_failed_group_and_does_not_change_status():
     client = Client()
-    bundles = [RemeditionPackageBundle('npm', str(index), 'high', upgrade_targets=[
+    bundles = [RemediationPackageBundle('npm', str(index), 'high', upgrade_targets=[
         {'package': 'example', 'verification_status': 'FAILED', 'verification_notes': 'conflict'}])
         for index in range(MAX_GROUPS + 1)]
-    success = RemeditionPackageBundle('npm', 'success', 'high', upgrade_targets=[
+    success = RemediationPackageBundle('npm', 'success', 'high', upgrade_targets=[
         {'package': 'other', 'verification_status': 'SUCCESS'}])
     plan = RemediationPlan([success, *bundles])
     asyncio.run(VerificationSuggestionAgent(client=client).advise(plan))

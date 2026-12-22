@@ -18,13 +18,9 @@ from ....utils.subprocess_env import minimal_subprocess_env
 
 logger = logging.getLogger(__name__)
 
-_PACKAGE_VERSION = re.compile(
-    r"(?P<name>@[^@\s]+/[^@\s]+|[^@\s#]+)@(?P<version>[^@\s]+)"
-)
-_QUOTED = re.compile(r'"([^"]+)"')
 # Targets become argv (through yarn.cmd on Windows), so only valid npm names are allowed.
 _PACKAGE_NAME = re.compile(r"^(@[a-z0-9~][a-z0-9._~-]*/)?[a-z0-9~][a-z0-9._~-]*$", re.IGNORECASE)
-# Yarn Classic exits non-zero when ``why`` finds no matching package.
+# Yarn exits non-zero when ``why`` finds no matching package.
 _NOT_FOUND = re.compile(r"couldn'?t find a match|could not find a match|couldn'?t find package", re.IGNORECASE)
 MAX_PATHS_PER_TARGET = 200
 
@@ -34,9 +30,10 @@ class YarnPackageNotFound(subprocess.SubprocessError):
 
 
 class YarnRelationshipVersionResolver:
-    """Identify direct/transitive dependencies with Yarn Classic or Berry JSON output.
+    """Identify direct/transitive dependencies from Yarn's JSON CLI output.
 
-    ``prefetch`` raises ``SubprocessError`` or ``OSError`` when Yarn itself fails. A
+    Classic reads the complete ``yarn list --json`` tree once; Berry runs
+    ``yarn why --recursive --json`` per target. ``prefetch`` raises ``SubprocessError`` or ``OSError`` when Yarn itself fails. A
     package that Yarn cannot find is a normal empty result and never aborts other
     targets. Results are cached by package name for this resolver instance.
     Inputs are staged as package.json and yarn.lock only; workspace manifests
@@ -95,20 +92,20 @@ class YarnRelationshipVersionResolver:
                 graph_paths = self._classic_graph_paths(output, targets)
                 for target in targets:
                     self._results[target.casefold()] = self._build_result(
-                        target, graph_paths.get(target.casefold(), []), {})
+                        target, graph_paths.get(target.casefold(), []))
                 return
 
             for target in targets:
                 if not _PACKAGE_NAME.match(target):
                     logger.warning("Ignoring invalid package name %r", target)
-                    paths, versions = [], {}
+                    paths = []
                 else:
                     try:
-                        paths, versions = self._why(directory, target)
+                        paths = self._why(directory, target)
                     except YarnPackageNotFound:
-                        paths, versions = [], {}
+                        paths = []
                 paths = [path for path in paths if path and path[0][0].casefold() in self.direct]
-                self._results[target.casefold()] = self._build_result(target, paths, versions)
+                self._results[target.casefold()] = self._build_result(target, paths)
 
     def _classic_graph_paths(self, output, targets):
         """Resolve full Yarn list trees, including hoisted shadow dependency edges."""
@@ -197,30 +194,10 @@ class YarnRelationshipVersionResolver:
                         results[name].append(paths.popleft())
         return results
 
-    def _why(
-        self, directory: Path, target: str
-    ) -> tuple[list[list[tuple[str, str]]], dict[str, list[str]]]:
-        """Collect paths and versions using the command supported by this Yarn generation."""
-        if self.yarn_major >= 2:
-            output = self._run_yarn(directory, "why", target, "--recursive", "--json")
-            return self._cap(self._parse_berry_why(output, target), target), {}
-
-        output = self._run_yarn(directory, "why", target, "--json")
-        paths = self._cap(self._parse_classic_why(output, target), target)
-        if not paths and target.casefold() in self.direct:
-            paths = [[(target, "")]]
-        package_names = {package for path in paths for package, _ in path} | {target}
-        versions = self._parse_versions(
-            self._run_yarn(
-                directory,
-                "list",
-                "--pattern",
-                "|".join(re.escape(name) for name in sorted(package_names)),
-                "--json",
-            ),
-            package_names,
-        )
-        return paths, versions
+    def _why(self, directory: Path, target: str) -> list[list[tuple[str, str]]]:
+        """Collect Berry dependency paths; Classic is resolved from the full list tree."""
+        output = self._run_yarn(directory, "why", target, "--recursive", "--json")
+        return self._cap(self._parse_berry_why(output, target), target)
 
     @staticmethod
     def _cap(paths: list[list[tuple[str, str]]], target: str) -> list[list[tuple[str, str]]]:
@@ -296,32 +273,6 @@ class YarnRelationshipVersionResolver:
         return events
 
     @classmethod
-    def _parse_classic_why(
-        cls, output: str, target: str
-    ) -> list[list[tuple[str, str]]]:
-        """Extract quoted hash-separated package chains from Classic message events."""
-        paths: list[list[tuple[str, str]]] = []
-        target_key = target.casefold()
-        for event in cls._json_lines(output):
-            data = event.get("data")
-            values = [data] if isinstance(data, str) else []
-            values.extend(cls._strings(data))
-            for value in values:
-                for quoted in _QUOTED.findall(value):
-                    # Classic's why output replaces scoped-name slashes with #.
-                    # Rejoin @scope#name before interpreting dependency edges.
-                    parts = re.sub(r"(@[^/#]+)#([^#]+)", r"\1/\2", quoted).split("#")
-                    if (
-                        not parts
-                        or cls._package_name(parts[-1]).casefold() != target_key
-                    ):
-                        continue
-                    path = [(cls._package_name(part), "") for part in parts]
-                    if path not in paths:
-                        paths.append(path)
-        return paths
-
-    @classmethod
     def _parse_berry_why(
         cls, output: str, target: str
     ) -> list[list[tuple[str, str]]]:
@@ -384,56 +335,14 @@ class YarnRelationshipVersionResolver:
         return value.rsplit("@", 1)[0] if "@" in value else value
 
     @staticmethod
-    def _strings(value: Any) -> list[str]:
-        """Flatten nested JSON values into strings for Classic output parsing."""
-        if isinstance(value, dict):
-            return [
-                string
-                for child in value.values()
-                for string in YarnRelationshipVersionResolver._strings(child)
-            ]
-        if isinstance(value, list):
-            return [
-                string
-                for child in value
-                for string in YarnRelationshipVersionResolver._strings(child)
-            ]
-        return [value] if isinstance(value, str) else []
-
-    @staticmethod
-    def _parse_versions(
-        output: str, package_names: set[str]
-    ) -> dict[str, list[str]]:
-        """Collect distinct listed versions for the requested package names."""
-        versions: dict[str, list[str]] = {}
-        expected = {name.casefold() for name in package_names}
-        for event in YarnRelationshipVersionResolver._json_lines(output):
-            for value in YarnRelationshipVersionResolver._strings(event):
-                for match in _PACKAGE_VERSION.finditer(value):
-                    name = match.group("name")
-                    if name.casefold() not in expected:
-                        continue
-                    versions.setdefault(name.casefold(), [])
-                    if match.group("version") not in versions[name.casefold()]:
-                        versions[name.casefold()].append(match.group("version"))
-        return versions
-
-    @staticmethod
     def _build_result(
         target: str,
         paths: list[list[tuple[str, str]]],
-        versions: dict[str, list[str]],
     ) -> dict[str, Any]:
         """Group paths by target version, retaining introducers and direct-root evidence."""
-        def known_version(name: str) -> str:
-            # Classic paths carry no versions; guessing among several would mislabel paths.
-            """Use a listed version only when it is unambiguous; otherwise return empty."""
-            found = versions.get(name.casefold(), [])
-            return found[0] if len(found) == 1 else ""
-
         by_version: dict[str, dict[str, Any]] = {}
         for path in paths:
-            version = path[-1][1] or known_version(target)
+            version = path[-1][1]
             occurrence = by_version.setdefault(
                 version,
                 {
@@ -450,12 +359,12 @@ class YarnRelationshipVersionResolver:
                 introducer_name = path[0][0]
                 introducer = {
                     "package": introducer_name,
-                    "version": path[0][1] or known_version(introducer_name),
+                    "version": path[0][1],
                 }
                 if introducer not in occurrence["introducers"]:
                     occurrence["introducers"].append(introducer)
             rendered = [
-                f"{name}@{path_version or known_version(name)}"
+                f"{name}@{path_version}"
                 for name, path_version in path
             ]
             if rendered not in occurrence["paths"]:

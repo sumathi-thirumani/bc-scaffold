@@ -12,7 +12,7 @@ from ..models.gh.pull_request_metadata import PullRequestMetadata
 from ..models.security_package_triage import (
     PackageUpgradeRecommendation,
     SecurityPackageTriage,
-    TransistiveSourcePackage,
+    TransitiveSourcePackage,
 )
 from .resolvers.recommendation_resolver.dotnet_recommendation_resolver import NuGetResolutionError
 from .resolvers.recommendation_resolver.npm_recommendation_resolver import (
@@ -62,12 +62,12 @@ class PackageRecommendationResolver:
                 return
 
         try:
-            Version(triage.vulnerablility_fixed_version)
+            Version(triage.vulnerability_fixed_version)
         except InvalidVersion:
             logger.warning(
                 "Cannot resolve transitive remediation for %s without a valid fixed version: %r",
                 triage.package,
-                triage.vulnerablility_fixed_version,
+                triage.vulnerability_fixed_version,
             )
             if not direct:
                 triage.package_upgrade_recommendations = []
@@ -183,14 +183,14 @@ class PackageRecommendationResolver:
                     patched = getattr(alert, "first_patched", "")
                     if not patched or version < Version(patched):
                         return False
-            if not ranges and not triage.vulnerabilities and triage.vulnerablility_version_range:
-                ranges = [triage.vulnerablility_version_range]
+            if not ranges and not triage.vulnerabilities and triage.vulnerability_version_range:
+                ranges = [triage.vulnerability_version_range]
             if ranges:
                 return all(not SpecifierSet(part.strip()).contains(version, prereleases=True)
                            for text in ranges for part in text.split("||") if part.strip())
             if triage.vulnerabilities:
                 return True
-            return version >= Version(triage.vulnerablility_fixed_version)
+            return version >= Version(triage.vulnerability_fixed_version)
         except (InvalidVersion, InvalidSpecifier, TypeError):
             logger.warning("Cannot evaluate vulnerability ranges for %s candidate %s", triage.package, candidate)
             return False
@@ -279,25 +279,25 @@ class PackageRecommendationResolver:
         ),
         *,
         dependency_paths: list[list[dict[str, str]]] | None = None,
-        introducer: TransistiveSourcePackage | None = None,
+        introducer: TransitiveSourcePackage | None = None,
     ) -> PackageUpgradeRecommendation | None:
         if isinstance(version_resolver, NuGetParentVersionResolver):
             resolution = await version_resolver.resolve(
                 parent,
                 triage.package,
-                triage.vulnerablility_fixed_version,
+                triage.vulnerability_fixed_version,
                 current_parent_version=current_parent_version,
                 dependency_paths=dependency_paths,
-                vulnerable_range=triage.vulnerablility_version_range,
+                vulnerable_range=triage.vulnerability_version_range,
             )
             source = resolution.source
         elif isinstance(version_resolver, NpmParentVersionResolver):
             resolution = await version_resolver.resolve(
                 parent,
                 triage.package,
-                triage.vulnerablility_version_range,
+                triage.vulnerability_version_range,
                 current_parent_version=current_parent_version,
-                fixed_version=triage.vulnerablility_fixed_version,
+                fixed_version=triage.vulnerability_fixed_version,
                 dependency_paths=dependency_paths,
             )
             source = resolution.source or "npm_registry"
@@ -305,10 +305,10 @@ class PackageRecommendationResolver:
             resolution = await version_resolver.resolve(
                 parent,
                 triage.package,
-                triage.vulnerablility_fixed_version,
+                triage.vulnerability_fixed_version,
                 current_parent_version=current_parent_version,
                 dependency_paths=dependency_paths,
-                vulnerable_range=triage.vulnerablility_version_range,
+                vulnerable_range=triage.vulnerability_version_range,
             )
             source = resolution.source
 
@@ -343,11 +343,11 @@ class PackageRecommendationResolver:
     ) -> list[PullRequestMetadata]:
         """Return PRs that upgrade the package to its fixed version or newer."""
         try:
-            fixed_version = Version(triage.vulnerablility_fixed_version)
+            fixed_version = Version(triage.vulnerability_fixed_version)
         except InvalidVersion:
             logger.warning(
                 "Cannot compare invalid fixed version %r for package %s",
-                triage.vulnerablility_fixed_version,
+                triage.vulnerability_fixed_version,
                 triage.package,
             )
             return []

@@ -1,7 +1,7 @@
 """Default grouping: bundle findings by ecosystem and upgrade type when no Renovate config applies."""
 from packaging.version import InvalidVersion, Version
 
-from ...models.remediation_plan import RemeditionPackageBundle
+from ...models.remediation_plan import RemediationPackageBundle
 from ...models.security_package_triage import SecurityPackageTriage
 
 UPGRADE_ORDER = {"major": 0, "minor": 1, "patch": 2, "unknown": 3}
@@ -31,7 +31,7 @@ class DefaultGroupingEngine:
     def upgrade_type(cls, package: SecurityPackageTriage) -> str:
         """Use parent upgrade versions for transitive findings, not the child's fix."""
         if not package.istransitive:
-            return cls.version_upgrade_type(package.current_version, package.vulnerablility_fixed_version)
+            return cls.version_upgrade_type(package.current_version, package.vulnerability_fixed_version)
         kinds = [cls.version_upgrade_type(rec.from_version, rec.minimum_patched_version)
                  for rec in package.package_upgrade_recommendations]
         return min(kinds, key=UPGRADE_ORDER.__getitem__) if kinds else "unknown"
@@ -42,12 +42,12 @@ class DefaultGroupingEngine:
                    key=lambda severity: SEVERITY_ORDER.get(severity, 0), default="unknown") or "unknown"
 
     @classmethod
-    def group_packages(cls, triage_items: list[SecurityPackageTriage]) -> list[RemeditionPackageBundle]:
+    def group_packages(cls, triage_items: list[SecurityPackageTriage]) -> list[RemediationPackageBundle]:
         grouped: dict[tuple[str, str], list[SecurityPackageTriage]] = {}
         for package in triage_items:
             key = (package.ecosystem.lower() or "unknown", cls.upgrade_type(package))
             grouped.setdefault(key, []).append(package)
-        return [RemeditionPackageBundle(
+        return [RemediationPackageBundle(
             ecosystem=ecosystem, groupName="default" if kind == "unknown" else f"{ecosystem}/{kind}",
             severity=cls.bundle_severity(grouped[(ecosystem, kind)]),
             packages=sorted(grouped[(ecosystem, kind)],

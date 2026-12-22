@@ -145,7 +145,7 @@ function buildCategoryMap() {
 
 // Groups plans into one tracking issue per package bundle, using the
 // bundle metadata (groupName/ecosystem) attached by prepare-workflow-output.js
-// from the orchestrator's RemeditionPackageBundle. Falls back to the
+// from the orchestrator's RemediationPackageBundle. Falls back to the
 // ecosystem/impact heuristic for plans without bundle metadata (e.g. older
 // workflow-plans.json artifacts or hand-authored test fixtures).
 function buildIssueGroups() {

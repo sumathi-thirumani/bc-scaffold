@@ -62,9 +62,12 @@ class PythonCompatibleVersionReviewer:
     @staticmethod
     def _pinned_requirements(text, packages):
         selected = {}
+        conflicting = set()
         for line in text.splitlines():
+            # Hash-pinned lines look like "name==1.0 \" or "name==1.0 --hash=sha256:...".
+            line = re.split(r"\s--", line.split(" #", 1)[0].strip().rstrip("\\").strip(), maxsplit=1)[0]
             try:
-                requirement = Requirement(line.split(" #", 1)[0].strip())
+                requirement = Requirement(line)
             except InvalidRequirement:
                 continue
             name = canonicalize_name(requirement.name)
@@ -79,8 +82,12 @@ class PythonCompatibleVersionReviewer:
             except InvalidVersion:
                 continue
             if name in selected and selected[name] != spec.version:
-                raise ValueError(f"Multiple pinned versions for {name}")
+                conflicting.add(name)
             selected[name] = spec.version
+        # Differently pinned copies (for example per environment marker) cannot map to one candidate.
+        for name in conflicting:
+            logger.warning("Skipping %s: multiple pinned versions", name)
+            del selected[name]
         return selected
 
     @classmethod
@@ -254,6 +261,9 @@ class PythonCompatibleVersionReviewer:
         if by_manifest and (not owner or not repository):
             raise ValueError("Repository owner and name are required for Python review")
         for path, entries in sorted(by_manifest.items()):
+            if not entries:
+                logger.warning("Python review failed for %s: no recommendations available", path)
+                continue
             try:
                 text = await self.manifest_tool.get(owner, repository, path, ref)
                 # Requirements lockfiles conventionally map to a sibling .in file,
@@ -293,6 +303,7 @@ class PythonCompatibleVersionReviewer:
                     name = canonicalize_name(recommendation.package)
                     candidate = candidates.get(name)
                     if not candidate:
+                        recommendation.compatible_review_status = "no_upgrade"
                         continue
                     triage.compatible_versions[recommendation.package] = candidate
                     recommendation.compatible_review_status = "upgrade_found"
@@ -301,6 +312,9 @@ class PythonCompatibleVersionReviewer:
                              "not security-verified or install-tested")
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
                 notes.append(f"{path}: FAILED: {exc}")
+                logger.warning("Python review failed for %s: %s", path, exc)
+                for recommendation, _ in entries:
+                    recommendation.compatible_review_status = "review_failed"
         for note in notes:
             logger.info("Python reconciliation: %s", note)
         return plan

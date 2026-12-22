@@ -41,15 +41,13 @@ def test_missing_nodes_are_ignored(monkeypatch):
     assert _resolver().resolve("lodash")["occurrences"] == []
 
 
-def test_npm_error_raises_and_is_not_cached(monkeypatch):
+def test_npm_error_is_recorded_not_raised_by_prefetch(monkeypatch):
     resolver = _resolver()
     monkeypatch.setattr(module.subprocess, "run", _fake_run({"error": {"code": "EJSONPARSE"}}, returncode=1))
-    with pytest.raises(subprocess.SubprocessError):
-        resolver.prefetch(["lodash"])
+    resolver.prefetch(["lodash"])
     assert "lodash" not in resolver._results
-
-    monkeypatch.setattr(module.subprocess, "run", _fake_run({"dependencies": {"lodash": {"version": "1.0.0"}}}))
-    assert resolver.resolve("lodash")["occurrences"][0]["version"] == "1.0.0"
+    with pytest.raises(subprocess.SubprocessError, match="lodash"):
+        resolver.resolve("lodash")
 
 
 def test_invalid_names_never_reach_npm(monkeypatch):

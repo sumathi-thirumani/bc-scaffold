@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 
 from src.agents.remediation_verification_agent import RemediationVerificationAgent
 from src.engines.remediation_verification.verification_engine import ManifestFile
-from src.models.remediation_plan import RemediationPlan, RemeditionPackageBundle
+from src.models.remediation_plan import RemediationPlan, RemediationPackageBundle
 from src.models.security_package_triage import PackageUpgradeRecommendation, SecurityPackageTriage
 from src.models.security_remediation_context import WorkflowRunnerContext
 
@@ -13,10 +13,10 @@ def test_agent_populates_versions_and_keeps_failures_unresolved():
     recs = [PackageUpgradeRecommendation(package=name, from_version="1.0.0",
              qualifying_upgrade_versions=["2.0.0"]) for name in ("a", "b")]
     triage = SecurityPackageTriage(package="child", ecosystem="npm", manifest_path="package.json",
-        vulnerablility_version_range="<2", vulnerablility_fixed_version="2",
+        vulnerability_version_range="<2", vulnerability_fixed_version="2",
         package_upgrade_recommendations=recs, verified_versions={"a": "stale", "b": "stale"},
             compatible_versions={"a": "2.0.0", "b": "2.0.0"})
-    plan = RemediationPlan([RemeditionPackageBundle("npm", "default", "high", [triage])])
+    plan = RemediationPlan([RemediationPackageBundle("npm", "default", "high", [triage])])
     class Factory:
         def verify(self, ecosystem, manifest, recommendations, compatible_versions, runner_context):
             assert compatible_versions == ["2.0.0", "2.0.0"]
@@ -32,7 +32,7 @@ def test_agent_populates_versions_and_keeps_failures_unresolved():
 def test_missing_manifest_clears_previous_verification():
     rec = PackageUpgradeRecommendation(package="a", from_version="1", qualifying_upgrade_versions=["2"])
     triage = SecurityPackageTriage(package="a", ecosystem="npm", manifest_path="package.json",
-        vulnerablility_version_range="", vulnerablility_fixed_version="",
+        vulnerability_version_range="", vulnerability_fixed_version="",
         package_upgrade_recommendations=[rec], verified_versions={"a": "stale"})
     plan = NS(remediation_plan_bundles=[NS(packages=[triage])])
     agent = RemediationVerificationAgent(manifest_tool=NS())
@@ -45,7 +45,7 @@ def test_missing_manifest_clears_previous_verification():
 def test_project_python_is_passed_to_verification_context():
     recommendation = PackageUpgradeRecommendation(package='django', from_version='4.1', qualifying_upgrade_versions=['5.2'])
     triage = SecurityPackageTriage(package='django', ecosystem='pip', manifest_path='requirements.txt',
-        vulnerablility_version_range='', vulnerablility_fixed_version='', package_upgrade_recommendations=[recommendation])
+        vulnerability_version_range='', vulnerability_fixed_version='', package_upgrade_recommendations=[recommendation])
     plan = NS(remediation_plan_bundles=[NS(packages=[triage])])
     class Factory:
         def verify(self, ecosystem, manifest, recommendations, compatible_versions, runner_context):
@@ -70,7 +70,7 @@ def test_timeout_worker_cannot_mutate_published_candidates(monkeypatch):
             return [['2']]
     rec = PackageUpgradeRecommendation(package='a', from_version='1', qualifying_upgrade_versions=['2'])
     triage = SecurityPackageTriage(package='a', ecosystem='npm', manifest_path='package.json',
-        vulnerablility_version_range='', vulnerablility_fixed_version='', package_upgrade_recommendations=[rec])
+        vulnerability_version_range='', vulnerability_fixed_version='', package_upgrade_recommendations=[rec])
     plan = NS(remediation_plan_bundles=[NS(packages=[triage])])
     agent = RemediationVerificationAgent(manifest_tool=NS(), engine_factory=SlowFactory())
     agent._manifest_file = AsyncMock(return_value=ManifestFile('package.json', '{}'))

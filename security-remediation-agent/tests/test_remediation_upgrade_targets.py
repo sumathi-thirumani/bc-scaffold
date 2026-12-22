@@ -3,7 +3,7 @@ import pytest
 
 from src.agents.remediation_planner_agent import RemediationPlannerAgent
 from src.engines.grouping import UpgradeTargetBuilder
-from src.models.remediation_plan import RemediationPlan, RemeditionPackageBundle
+from src.models.remediation_plan import RemediationPlan, RemediationPackageBundle
 from src.models.security_package_triage import CandidatePackage, PackageUpgradeRecommendation, SecurityPackageTriage
 from src.models.security_remediation_context import SecurityRemediationContext
 
@@ -12,7 +12,7 @@ def test_legacy_peer_policy_is_recorded_in_target_notes():
     note = ('Verification of web/package.json used --legacy-peer-deps; '
             'peer compatibility was not checked. Successful verification establishes dependency resolution only.')
     package = SecurityPackageTriage(package='parent', ecosystem='npm', manifest_path='web/package.json',
-        vulnerablility_version_range='<2', vulnerablility_fixed_version='2', notes=note,
+        vulnerability_version_range='<2', vulnerability_fixed_version='2', notes=note,
         package_upgrade_recommendations=[PackageUpgradeRecommendation(package='parent', from_version='1.0.0',
             qualifying_upgrade_versions=['2.0.0'])])
     [target] = UpgradeTargetBuilder.build([package])
@@ -20,12 +20,12 @@ def test_legacy_peer_policy_is_recorded_in_target_notes():
 
 
 def test_unresolved_parent_keeps_review_suggestion_without_claiming_a_fix():
-    from src.models.security_package_triage import TransistiveOccurances, TransistiveSourcePackage
+    from src.models.security_package_triage import TransitiveOccurrences, TransitiveSourcePackage
     package = SecurityPackageTriage(package="@babel/core", ecosystem="npm", istransitive=True,
-        vulnerablility_version_range="<=7.29.0", vulnerablility_fixed_version="7.29.6",
+        vulnerability_version_range="<=7.29.0", vulnerability_fixed_version="7.29.6",
         compatible_versions={"@vue/cli-plugin-babel": "5.0.9"},
-        transitive_dependency_occurrences=[TransistiveOccurances(package="@babel/core", version="7.24.9",
-            introducers=[TransistiveSourcePackage(package="@vue/cli-plugin-babel", version="4.5.19")])])
+        transitive_dependency_occurrences=[TransitiveOccurrences(package="@babel/core", version="7.24.9",
+            introducers=[TransitiveSourcePackage(package="@vue/cli-plugin-babel", version="4.5.19")])])
     [target] = UpgradeTargetBuilder.build([package])
     assert target["compatible_version"] == "5.0.9"
     assert target["minimum_fixed_version"] == ""
@@ -34,12 +34,12 @@ def test_unresolved_parent_keeps_review_suggestion_without_claiming_a_fix():
 
 
 def test_latest_registry_release_is_independent_of_fix_and_compatibility():
-    from src.models.security_package_triage import TransistiveOccurances, TransistiveSourcePackage
+    from src.models.security_package_triage import TransitiveOccurrences, TransitiveSourcePackage
     package = SecurityPackageTriage(package="child", ecosystem="npm", istransitive=True,
-        vulnerablility_version_range="<2", vulnerablility_fixed_version="2",
+        vulnerability_version_range="<2", vulnerability_fixed_version="2",
         manifest_path="web/package-lock.json", latest_versions={"parent": "5.0.9"},
-        transitive_dependency_occurrences=[TransistiveOccurances(package="child", version="1.0.0",
-            introducers=[TransistiveSourcePackage(package="parent", version="4.0.0")])])
+        transitive_dependency_occurrences=[TransitiveOccurrences(package="child", version="1.0.0",
+            introducers=[TransitiveSourcePackage(package="parent", version="4.0.0")])])
     [target] = UpgradeTargetBuilder.build([package])
     assert target["latest_available"] == "5.0.9"
     assert target["minimum_fixed_version"] == ""
@@ -49,7 +49,7 @@ def test_latest_registry_release_is_independent_of_fix_and_compatibility():
 def test_planner_consolidates_shared_target_in_bundle():
     packages = [SecurityPackageTriage(
         package=child, ecosystem="npm", istransitive=True,
-        vulnerablility_version_range="<2", vulnerablility_fixed_version="2",
+        vulnerability_version_range="<2", vulnerability_fixed_version="2",
         package_upgrade_recommendations=[PackageUpgradeRecommendation(
             package="orval", from_version="7.0.0", qualifying_upgrade_versions=versions,
         )],
@@ -72,7 +72,7 @@ def test_planner_consolidates_shared_target_in_bundle():
 def test_shared_target_uses_maximum_minimum_without_common_candidates():
     packages = [SecurityPackageTriage(
         package=child, istransitive=True,
-        vulnerablility_version_range="<2", vulnerablility_fixed_version="2",
+        vulnerability_version_range="<2", vulnerability_fixed_version="2",
         package_upgrade_recommendations=[PackageUpgradeRecommendation(
             package="eslint", from_version="7.0.0", qualifying_upgrade_versions=versions,
         )],
@@ -88,19 +88,19 @@ def test_shared_target_uses_maximum_minimum_without_common_candidates():
 
 def test_direct_target_keeps_known_fix_without_verification():
     package = SecurityPackageTriage(
-        package="minimatch", current_version="10.2.5", vulnerablility_version_range="<11.0.1",
-        vulnerablility_fixed_version="11.0.1",
+        package="minimatch", current_version="10.2.5", vulnerability_version_range="<11.0.1",
+        vulnerability_fixed_version="11.0.1",
     )
     targets = UpgradeTargetBuilder.build([package])
     assert targets[0]["minimum_fixed_version"] == "11.0.1"
 
 
 def test_missing_parent_recommendation_has_separate_target_from_known_upgrade():
-    from src.models.security_package_triage import TransistiveOccurances, TransistiveSourcePackage
+    from src.models.security_package_triage import TransitiveOccurrences, TransitiveSourcePackage
 
     known = SecurityPackageTriage(
         package="brace-expansion", istransitive=True,
-        vulnerablility_version_range="<6", vulnerablility_fixed_version="6",
+        vulnerability_version_range="<6", vulnerability_fixed_version="6",
         package_upgrade_recommendations=[PackageUpgradeRecommendation(
             package="eslint", from_version="10.11.0",
             qualifying_upgrade_versions=["10.12.0", "10.13.0", "10.14.0"],
@@ -108,10 +108,10 @@ def test_missing_parent_recommendation_has_separate_target_from_known_upgrade():
     )
     unresolved = SecurityPackageTriage(
         package="minimatch", istransitive=True,
-        vulnerablility_version_range="<11.0.1", vulnerablility_fixed_version="11.0.1",
-        transitive_dependency_occurrences=[TransistiveOccurances(
+        vulnerability_version_range="<11.0.1", vulnerability_fixed_version="11.0.1",
+        transitive_dependency_occurrences=[TransitiveOccurrences(
             package="minimatch", version="10.2.5",
-            introducers=[TransistiveSourcePackage(package="eslint", version="10.11.0")],
+            introducers=[TransitiveSourcePackage(package="eslint", version="10.11.0")],
         )],
     )
     for packages in ([known, unresolved], [unresolved, known]):
@@ -135,10 +135,10 @@ def test_planner_refreshes_targets_after_compatible_version_review():
         package="parent", from_version="1.0.0", qualifying_upgrade_versions=["1.1.0", "1.2.0"],
     )
     package = SecurityPackageTriage(
-        package="child", vulnerablility_version_range="<2", vulnerablility_fixed_version="2",
+        package="child", vulnerability_version_range="<2", vulnerability_fixed_version="2",
         istransitive=True, package_upgrade_recommendations=[recommendation],
     )
-    bundle = RemeditionPackageBundle(ecosystem="npm", groupName="default", severity="high", packages=[package])
+    bundle = RemediationPackageBundle(ecosystem="npm", groupName="default", severity="high", packages=[package])
     plan = RemediationPlan(remediation_plan_bundles=[bundle])
     RemediationPlannerAgent.populate_upgrade_targets(plan)
     assert bundle.upgrade_targets[0]["compatible_version"] == "1.1.0"
@@ -148,12 +148,12 @@ def test_planner_refreshes_targets_after_compatible_version_review():
 
 
 def test_transitive_child_fix_is_not_used_for_parent():
-    from src.models.security_package_triage import TransistiveOccurances, TransistiveSourcePackage
+    from src.models.security_package_triage import TransitiveOccurrences, TransitiveSourcePackage
 
     package = SecurityPackageTriage(
-        package="child", vulnerablility_version_range="<2", vulnerablility_fixed_version="2",
-        istransitive=True, transitive_dependency_occurrences=[TransistiveOccurances(
-            package="child", version="1", introducers=[TransistiveSourcePackage(package="parent", version="5")],
+        package="child", vulnerability_version_range="<2", vulnerability_fixed_version="2",
+        istransitive=True, transitive_dependency_occurrences=[TransitiveOccurrences(
+            package="child", version="1", introducers=[TransitiveSourcePackage(package="parent", version="5")],
         )],
     )
     targets = UpgradeTargetBuilder.build([package])
@@ -164,7 +164,7 @@ def test_transitive_child_fix_is_not_used_for_parent():
 def test_independent_manifests_keep_separate_parent_targets():
     packages = [SecurityPackageTriage(
         package=child, ecosystem="npm", manifest_path=manifest, istransitive=True,
-        vulnerablility_version_range="<2", vulnerablility_fixed_version="2",
+        vulnerability_version_range="<2", vulnerability_fixed_version="2",
         package_upgrade_recommendations=[PackageUpgradeRecommendation(
             package="parent", from_version="1.0.0", qualifying_upgrade_versions=[version],
         )],
@@ -206,7 +206,7 @@ def test_shared_target_respects_every_compatibility_limit(limits, expected):
         recommendation.compatible_review_status = "upgrade_found"
         packages.append(SecurityPackageTriage(
             package=child, ecosystem="npm", manifest_path="web/package.json", istransitive=True,
-            vulnerablility_version_range="<2", vulnerablility_fixed_version="2",
+            vulnerability_version_range="<2", vulnerability_fixed_version="2",
             package_upgrade_recommendations=[recommendation], compatible_versions={"parent": limit},
         ))
     for ordered_packages in (packages, list(reversed(packages))):
@@ -233,7 +233,7 @@ def test_identical_entries_always_validate_compatibility(count, reviewed, prefer
         recommendation.compatible_review_status = "upgrade_found" if reviewed else None
         packages.append(SecurityPackageTriage(
             package=f"child-{index}", ecosystem="npm", manifest_path="package.json", istransitive=True,
-            vulnerablility_version_range="<2", vulnerablility_fixed_version="2",
+            vulnerability_version_range="<2", vulnerability_fixed_version="2",
             package_upgrade_recommendations=[recommendation], compatible_versions={"parent": preferred},
         ))
     [target] = UpgradeTargetBuilder.build(packages)
@@ -247,7 +247,7 @@ def test_unreviewed_defaults_do_not_cap_shared_candidates():
     for index, versions in enumerate((["1.1.0", "1.2.0"], ["1.2.0"])):
         packages.append(SecurityPackageTriage(
             package=f"child-{index}", ecosystem="npm", manifest_path="package.json", istransitive=True,
-            vulnerablility_version_range="<2", vulnerablility_fixed_version="2",
+            vulnerability_version_range="<2", vulnerability_fixed_version="2",
             package_upgrade_recommendations=[PackageUpgradeRecommendation(
                 package="parent", from_version="1.0.0", qualifying_upgrade_versions=versions,
             )],
@@ -265,7 +265,7 @@ def test_reviewer_suggestion_is_shown_below_security_fix():
         recommendation.compatible_review_status = "upgrade_found"
         packages.append(SecurityPackageTriage(
             package=child, ecosystem="npm", manifest_path="web/package-lock.json", istransitive=True,
-            vulnerablility_version_range="<2", vulnerablility_fixed_version="2",
+            vulnerability_version_range="<2", vulnerability_fixed_version="2",
             package_upgrade_recommendations=[recommendation], compatible_versions={"eslint": "8.57.1"},
         ))
     [target] = UpgradeTargetBuilder.build(packages)
@@ -283,7 +283,7 @@ def test_excluded_reviewer_status_is_in_verification_notes():
     recommendation.compatible_review_status = "excluded"
     package = SecurityPackageTriage(
         package="child", ecosystem="npm", manifest_path="package.json", istransitive=True,
-        vulnerablility_version_range="<2", vulnerablility_fixed_version="2",
+        vulnerability_version_range="<2", vulnerability_fixed_version="2",
         package_upgrade_recommendations=[recommendation],
     )
     [target] = UpgradeTargetBuilder.build([package])

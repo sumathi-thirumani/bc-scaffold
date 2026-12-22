@@ -182,7 +182,7 @@ class PythonVerificationEngine(VerificationEngine):
                         item in declaration for item in ('git', 'url', 'path')):
                     declaration['version'] = pins[key]
                 else:
-                    raise UnsupportedVerification(f'Poetry candidate {name} has an unsupported or conditional declaration')
+                    raise UnsupportedVerification(self._unsupported_declaration_message(name, declaration))
                 found.add(key)
         if set(pins) != found:
             raise UnsupportedVerification('Poetry candidates must be directly declared: ' + ', '.join(sorted(set(pins) - found)))
@@ -193,6 +193,26 @@ class PythonVerificationEngine(VerificationEngine):
             interpreter = self._find_interpreter(self._python_version, manifest.parent)
             run(['poetry', 'env', 'use', interpreter, '--no-interaction', '--no-ansi'], manifest.parent, env)
         run(['poetry', 'update', *sorted(pins), '--dry-run', '--no-interaction', '--no-ansi'], manifest.parent, env)
+
+    @staticmethod
+    def _unsupported_declaration_message(name, declaration):
+        """Name the declaration and why it cannot be pinned, so the constraint is visible in the report."""
+        items = declaration if isinstance(declaration, list) else [declaration]
+        if isinstance(declaration, list):
+            reason = 'multiple conditional constraints'
+        elif isinstance(declaration, dict) and any(key in declaration for key in ('git', 'url', 'path')):
+            reason = 'git, url or path source'
+        elif isinstance(declaration, dict):
+            reason = 'no version constraint'
+        else:
+            reason = 'unrecognized declaration type'
+        try:
+            text = ' '.join(declaration.as_string().split())
+        except AttributeError:
+            text = ' '.join(str(item) for item in items)
+        if len(text) > 200:
+            text = text[:197] + '...'
+        return f'Poetry candidate {name} has an unsupported or conditional declaration ({reason}): {name} = {text}'
 
     @staticmethod
     def _find_interpreter(version, cwd):
