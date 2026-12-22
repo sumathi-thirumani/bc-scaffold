@@ -220,8 +220,9 @@ class PythonCompatibleVersionReviewer:
                 env=minimal_subprocess_env({"NO_COLOR": "1"}),
             )
         if result.returncode:
-            raise RuntimeError(f"poetry up exited with code {result.returncode}; "
-                               "ensure poetry self add poetry-plugin-up has been run")
+            diagnostic = (result.stderr or result.stdout or "").strip()[:500]
+            raise RuntimeError(f"poetry up exited with code {result.returncode}"
+                               + (f": {diagnostic}" if diagnostic else "; no diagnostic output"))
         # The plugin can print 'No new version' notices before the TOML document.
         output = result.stdout
         lines = output.splitlines()

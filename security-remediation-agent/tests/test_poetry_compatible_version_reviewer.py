@@ -1,6 +1,20 @@
 from src.engines.reviewers.pip_compatible_version_reviewer import PythonCompatibleVersionReviewer
 
 
+def test_poetry_review_failure_includes_command_diagnostics(monkeypatch, tmp_path):
+    import subprocess
+    from contextlib import nullcontext
+    import pytest
+    from src.engines.reviewers import pip_compatible_version_reviewer as module
+
+    monkeypatch.setattr(module.shutil, 'which', lambda _: 'poetry')
+    monkeypatch.setattr(module.tempfile, 'TemporaryDirectory', lambda **_: nullcontext(str(tmp_path)))
+    monkeypatch.setattr(module.subprocess, 'run', lambda *args, **kwargs: subprocess.CompletedProcess(
+        args[0], 1, stdout='', stderr='Poetry could not find a compatible Python version'))
+    with pytest.raises(RuntimeError, match='could not find a compatible Python version'):
+        PythonCompatibleVersionReviewer._run_poetry_up('[tool.poetry.dependencies]\npython = "^3.10"\n', None)
+
+
 def test_poetry_conditional_dependencies_do_not_stop_other_candidates():
     data = {'tool': {'poetry': {'dependencies': {
         'conditional': [{'version': '^1.0', 'python': '<3.10'},
