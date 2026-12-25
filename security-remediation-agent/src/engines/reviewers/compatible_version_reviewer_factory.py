@@ -31,7 +31,7 @@ class CompatibleVersionReviewerFactory:
         normalized = ecosystem.lower()
         if normalized in NPM_ECOSYSTEMS:
             return NpmCompatibleVersionReviewer
-        if normalized == "nuget":
+        if normalized in {"nuget", "dotnet"}:
             return DotNetCompatibleVersionReviewer
         if normalized in PYTHON_ECOSYSTEMS:
             return PythonCompatibleVersionReviewer

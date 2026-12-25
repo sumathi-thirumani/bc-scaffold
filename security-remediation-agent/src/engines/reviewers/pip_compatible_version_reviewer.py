@@ -15,6 +15,7 @@ from packaging.version import InvalidVersion, Version
 from ...models.remediation_plan import RemediationPlan
 from ...utils.subprocess_env import minimal_subprocess_env
 from .update_triage import add_update_triage
+from ..remediation_verification.runner.environment_manager import EnvironmentManager
 
 try:
     import tomllib
@@ -23,7 +24,7 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
-PYTHON_ECOSYSTEMS = frozenset({"pip", "pypi", "python", "poetry"})
+PYTHON_ECOSYSTEMS = frozenset({"pip", "pypi", "python", "poetry", "uv"})
 
 
 class PythonCompatibleVersionReviewer:
@@ -91,11 +92,11 @@ class PythonCompatibleVersionReviewer:
         return selected
 
     @classmethod
-    def _run_pcu(cls, text, packages):
+    def _run_pcu(cls, text, packages, python_version=None):
         declared = cls._pinned_requirements(text, packages)
         if not declared:
             return {}
-        executable = shutil.which("pcu") or shutil.which("pcu.exe")
+        executable = (shutil.which("pcu") or shutil.which("pcu.exe")) if not python_version else None
         if executable is not None:
             command = [executable]
         else:
@@ -110,12 +111,18 @@ class PythonCompatibleVersionReviewer:
                 "".join(f"{name}=={version}\n" for name, version in declared.items()),
                 encoding="utf-8",
             )
-            result = subprocess.run(
+            environment = EnvironmentManager.for_runtime(tmp, "python", python_version)
+            if environment:
+                interpreter = EnvironmentManager.require_success(environment.execute(["python", "-c", "import sys; print(sys.executable)"]), "Python discovery").stdout.strip()
+                environment.env["UV_PYTHON"] = interpreter
+                result = environment.execute([*command, "requirements.txt", "-t", "minor", "-x", "--no_color", "--no_recursive"])
+            else:
+                result = subprocess.run(
                 [*command, "requirements.txt", "-t", "minor", "-x", "--no_color", "--no_recursive"],
                 cwd=tmp, capture_output=True, text=True, encoding="utf-8",
                 errors="replace", timeout=300,
                 env=minimal_subprocess_env({"NO_COLOR": "1", "PYTHONUTF8": "1"}),
-            )
+                )
         if result.returncode:
             raise RuntimeError(f"pcu exited with code {result.returncode}: {result.stderr.strip()[:500]}")
         candidates = cls._pinned_requirements(result.stdout, declared)
@@ -127,7 +134,7 @@ class PythonCompatibleVersionReviewer:
         }
 
     @staticmethod
-    def _run_uv_upsync(text, packages):
+    def _run_uv_upsync(text, packages, python_version=None):
         executable = shutil.which("uvx") or shutil.which("uvx.exe")
         if executable is None:
             raise RuntimeError("uvx is required for uv compatible version review")
@@ -137,11 +144,17 @@ class PythonCompatibleVersionReviewer:
             args.extend(["--upgrade-package", name])
         with tempfile.TemporaryDirectory(prefix="uv_upsync_review_") as tmp:
             Path(tmp, "pyproject.toml").write_text(text, encoding="utf-8")
-            result = subprocess.run(
+            environment = EnvironmentManager.for_runtime(tmp, "python", python_version)
+            if environment:
+                interpreter = EnvironmentManager.require_success(environment.execute(["python", "-c", "import sys; print(sys.executable)"]), "Python discovery").stdout.strip()
+                environment.env["UV_PYTHON"] = interpreter
+                result = environment.execute(args)
+            else:
+                result = subprocess.run(
                 args, cwd=tmp, capture_output=True, text=True, encoding="utf-8",
                 errors="replace", timeout=300,
                 env=minimal_subprocess_env({"NO_COLOR": "1"}),
-            )
+                )
         if result.returncode:
             raise RuntimeError(f"uv-upsync exited with code {result.returncode}")
         try:
@@ -205,20 +218,27 @@ class PythonCompatibleVersionReviewer:
                 if len(values) == 1 and name not in ambiguous}
 
     @classmethod
-    def _run_poetry_up(cls, text, packages):
+    def _run_poetry_up(cls, text, packages, python_version=None):
         executable = shutil.which("poetry") or shutil.which("poetry.exe")
         if executable is None:
             raise RuntimeError("Poetry is required; install poetry-plugin-up with poetry self add poetry-plugin-up")
         original = cls._poetry_versions(tomllib.loads(text), packages)
         with tempfile.TemporaryDirectory(prefix="poetry_up_review_") as tmp:
             Path(tmp, "pyproject.toml").write_text(text, encoding="utf-8")
-            result = subprocess.run(
-                [executable, "up", "--dry-run", "--no-ansi", "--no-interaction",
-                 *(["--", *sorted(packages)] if packages is not None else [])],
+            command = [executable, "up", "--dry-run", "--no-ansi", "--no-interaction",
+                       *(["--", *sorted(packages)] if packages is not None else [])]
+            environment = EnvironmentManager.for_runtime(tmp, "python", python_version)
+            if environment:
+                interpreter = EnvironmentManager.require_success(environment.execute(["python", "-c", "import sys; print(sys.executable)"]), "Python discovery").stdout.strip()
+                EnvironmentManager.require_success(environment.execute([executable, "env", "use", interpreter, "--no-ansi", "--no-interaction"]), "poetry env use")
+                result = environment.execute(command)
+            else:
+                result = subprocess.run(
+                command,
                 cwd=tmp, capture_output=True, text=True, encoding="utf-8",
                 errors="replace", timeout=300,
                 env=minimal_subprocess_env({"NO_COLOR": "1"}),
-            )
+                )
         if result.returncode:
             diagnostic = (result.stderr or result.stdout or "").strip()[:500]
             raise RuntimeError(f"poetry up exited with code {result.returncode}"
@@ -290,7 +310,9 @@ class PythonCompatibleVersionReviewer:
                 runner = self._run_poetry_up if is_poetry else (
                     self._run_uv_upsync if is_uv else self._run_pcu
                 )
-                candidates = await asyncio.to_thread(runner, text, None if self.additional_updates else names)
+                version = EnvironmentManager.runtime_version(repo, "python")
+                args = (text, None if self.additional_updates else names)
+                candidates = await asyncio.to_thread(runner, *args, version) if version else await asyncio.to_thread(runner, *args)
                 if self.additional_updates:
                     first = entries[0][1]
                     constraints = self._declared_constraints(text) if is_uv and not is_poetry else {}

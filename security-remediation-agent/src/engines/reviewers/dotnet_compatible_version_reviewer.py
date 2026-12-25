@@ -5,13 +5,14 @@ from packaging.version import InvalidVersion, Version
 from ...models.remediation_plan import RemediationPlan
 from ...tools.ecosystem_manifest_tool import ManifestTool
 from .update_triage import add_update_triage
+from ..remediation_verification.runner.environment_manager import EnvironmentManager
 from ..resolvers.recommendation_resolver.dotnet_recommendation_resolver import (
     DotNetRecommendationResolver,
     NuGetResolutionError,
 )
 
 logger = logging.getLogger(__name__)
-NUGET_ECOSYSTEMS = frozenset({"nuget"})
+NUGET_ECOSYSTEMS = frozenset({"nuget", "dotnet"})
 
 
 class DotNetCompatibleVersionReviewer:
@@ -30,7 +31,7 @@ class DotNetCompatibleVersionReviewer:
         owner = repo.get("owner")
         repository = repo.get("repo") or repo.get("name")
         nuget_manifest_paths = any(
-            package.ecosystem.lower() == "nuget"
+            package.ecosystem.lower() in NUGET_ECOSYSTEMS
             and bool(package.manifest_path)
             for bundle in remediation_plan.remediation_plan_bundles
             for package in bundle.packages
@@ -41,7 +42,7 @@ class DotNetCompatibleVersionReviewer:
         nuget_resolver = self.resolver
         for bundle in remediation_plan.remediation_plan_bundles:
             for package in bundle.packages:
-                if package.ecosystem.lower() != "nuget":
+                if package.ecosystem.lower() not in NUGET_ECOSYSTEMS:
                     continue
                 if package.manifest_path:
                     nuget_project_paths.add(package.manifest_path)
@@ -55,11 +56,17 @@ class DotNetCompatibleVersionReviewer:
                     recommendation.package
                     for bundle in remediation_plan.remediation_plan_bundles
                     for triage in bundle.packages
-                    if triage.ecosystem.lower() == "nuget" and triage.manifest_path == manifest_path
+                    if triage.ecosystem.lower() in NUGET_ECOSYSTEMS and triage.manifest_path == manifest_path
                     for recommendation in triage.package_upgrade_recommendations
                 }
                 reports = getattr(self.manifest_tool, "nuget_outdated_reports", {})
                 report = reports.get((owner.lower(), repository.lower(), ref, project_path))
+                discovered_sdk = EnvironmentManager.runtime_version(repo, "dotnet")
+                if report is not None and discovered_sdk:
+                    # Cached reports do not record their SDK; do not attribute them
+                    # to the discovered runtime. Registry review requires no SDK.
+                    logger.info("Ignoring NuGet outdated report without SDK provenance; using registry review (project SDK %s)", discovered_sdk)
+                    report = None
                 if report is not None:
                     recommendations = self._outdated_candidates(report)
                     if not self.additional_updates:
@@ -83,7 +90,7 @@ class DotNetCompatibleVersionReviewer:
                         if key.endswith(":candidate") and name not in vulnerable:
                             add_update_triage(
                                 remediation_plan,
-                                lambda t: t.ecosystem.lower() == "nuget" and t.manifest_path == manifest_path,
+                                lambda t: t.ecosystem.lower() in NUGET_ECOSYSTEMS and t.manifest_path == manifest_path,
                                 name, recommendations.get(f"{name}:requested", ""), version,
                             )
                 nuget_notes.append(
@@ -95,7 +102,7 @@ class DotNetCompatibleVersionReviewer:
                 nuget_notes.append(f"{manifest_path}: FAILED: {exc}")
                 for bundle in remediation_plan.remediation_plan_bundles:
                     for triage in bundle.packages:
-                        if triage.ecosystem.lower() == "nuget" and triage.manifest_path == manifest_path:
+                        if triage.ecosystem.lower() in NUGET_ECOSYSTEMS and triage.manifest_path == manifest_path:
                             for recommendation in triage.package_upgrade_recommendations:
                                 recommendation.compatible_review_status = "review_failed"
         for note in nuget_notes:
@@ -139,7 +146,7 @@ class DotNetCompatibleVersionReviewer:
         )
         for bundle in remediation_plan.remediation_plan_bundles:
             for triage in bundle.packages:
-                if triage.ecosystem.lower() != "nuget" or triage.manifest_path != manifest_path:
+                if triage.ecosystem.lower() not in NUGET_ECOSYSTEMS or triage.manifest_path != manifest_path:
                     continue
                 for recommendation in triage.package_upgrade_recommendations:
                     candidate = recommendations.get(f"{recommendation.package.casefold()}:candidate")

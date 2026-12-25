@@ -14,11 +14,12 @@ from ...models.security_package_triage import PackageUpgradeRecommendation, Secu
 from ...tools.ecosystem_manifest_tool import ManifestTool
 from ...utils.subprocess_env import minimal_subprocess_env
 from .update_triage import add_update_triage
+from ..remediation_verification.runner.environment_manager import EnvironmentManager
 
 logger = logging.getLogger(__name__)
 MAX_LOGGED_OUTPUT_CHARS = 2000
 
-NPM_ECOSYSTEMS = frozenset({"npm", "npm_and_yarn", "yarn"})
+NPM_ECOSYSTEMS = frozenset({"npm", "npm_and_yarn", "yarn", "pnpm"})
 #NCU_REJECTED_PACKAGES = frozenset({"bootstrap", "typescript"})   # Packages that npm-check-updates should ignore
 NCU_REJECTED_PACKAGES = frozenset({})   # Packages that npm-check-updates should ignore
 # Accepts only a single version with an optional ^, ~, >= or = prefix. Anything else
@@ -95,11 +96,10 @@ class NpmCompatibleVersionReviewer:
                 )
                 if package_text is None:
                     raise ValueError(f"cannot fetch {manifest_path} from {owner}/{repository}")
-                ncu_result = await asyncio.to_thread(
-                    NpmCompatibleVersionReviewer._run_npm_check_updates,
-                    package_text,
-                    None if self.additional_updates else {r.package for r in recommendations} | {name for _, name in parent_entries},
-                )
+                version = EnvironmentManager.runtime_version(repo, "npm") or EnvironmentManager.runtime_version(repo, "node")
+                args = (package_text, None if self.additional_updates else
+                        {r.package for r in recommendations} | {name for _, name in parent_entries})
+                ncu_result = await asyncio.to_thread(self._run_npm_check_updates, *args, version) if version else await asyncio.to_thread(self._run_npm_check_updates, *args)
             except (subprocess.SubprocessError, OSError, RuntimeError, ValueError) as exc:
                 logger.warning("npm-check-updates review failed for %s: %s", manifest_path, exc)
                 self._mark(recommendations, REVIEW_FAILED)
@@ -154,16 +154,16 @@ class NpmCompatibleVersionReviewer:
     def _run_npm_check_updates(
         package_text: str,
         package_names: set[str] | None = None,
+        node_version: str | None = None,
     ) -> NpmCheckUpdatesResult:
         npx = shutil.which("npx") or shutil.which("npx.cmd")
-        if npx is None:
+        if npx is None and not node_version:
             raise RuntimeError("npx is required for npm package review")
         with tempfile.TemporaryDirectory(prefix="npm_check_updates_") as tmp:
             package_path = Path(tmp, "package.json")
             package_path.write_text(package_text, encoding="utf-8")
-            result = subprocess.run(
-                [
-                    npx,
+            command = [
+                    "npx" if node_version else npx,
                     "--yes",
                     f"npm-check-updates@{NCU_VERSION}",
                     "--target",
@@ -174,7 +174,13 @@ class NpmCompatibleVersionReviewer:
                     ",".join(sorted(NCU_REJECTED_PACKAGES)),
                     "-u",
                     *(["--filter", ",".join(sorted(package_names))] if package_names else []),
-                ],
+                ]
+            environment = EnvironmentManager.for_runtime(tmp, "node", node_version)
+            if environment:
+                result = environment.execute(command)
+            else:
+                result = subprocess.run(
+                command,
                 cwd=tmp,
                 capture_output=True,
                 text=True,
@@ -182,7 +188,7 @@ class NpmCompatibleVersionReviewer:
                 errors="replace",
                 timeout=300,
                 env=minimal_subprocess_env({"NO_COLOR": "1"}),
-            )
+                )
             updated_package_text = package_path.read_text(encoding="utf-8")
             return NpmCheckUpdatesResult(
                 process=result,

@@ -1,13 +1,49 @@
 """Provision and use a dynamically selected toolchain through mise."""
 
 import os
+import logging
+import re
 import shutil
 import subprocess
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+logger = logging.getLogger(__name__)
+
 class EnvironmentManager:
+    @staticmethod
+    def runtime_version(repo, ecosystem):
+        versions = set()
+        for item in repo.get("runner_context") or ():
+            kind = item.get("ecosystem", "") if isinstance(item, dict) else getattr(item, "ecosystem", "")
+            version = item.get("version_detected", "") if isinstance(item, dict) else getattr(item, "version_detected", "")
+            if kind.lower() == ecosystem and version:
+                versions.add(version)
+        if len(versions) > 1:
+            raise ValueError(f"Multiple discovered {ecosystem} runtime versions")
+        version = next(iter(versions), None)
+        if version and not re.fullmatch(r"\d+(?:\.\d+){1,2}", version):
+            raise ValueError(f"Invalid discovered {ecosystem} runtime version: {version}")
+        return version
+
+    @classmethod
+    def for_runtime(cls, workspace, ecosystem, version):
+        if not version:
+            return None
+        tool = f"{ecosystem}@{version}"
+        logger.info("Compatible-version review provisioning runtime: %s", tool)
+        environment = cls([tool], workspace, env={"NO_COLOR": "1"})
+        environment.provision()
+        return environment
+
+    @staticmethod
+    def require_success(result, label):
+        if result.returncode:
+            detail = (result.stderr or result.stdout or "no diagnostic output").strip()[:500]
+            raise RuntimeError(f"{label} exited with code {result.returncode}: {detail}")
+        return result
+
     @staticmethod
     def find_mise() -> str | None:
         """Find an installed mise, including Windows locations missing from PATH."""
