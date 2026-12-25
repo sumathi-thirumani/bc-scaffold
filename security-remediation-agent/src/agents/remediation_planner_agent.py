@@ -17,9 +17,9 @@ logger = logging.getLogger(__name__)
 class RemediationPlannerAgent:
     """Turn reviewed triage findings into remediation bundles and upgrade targets.
 
-    Prefer Renovate, then LLM grouping, then dependency graph components; use
-    ecosystem/upgrade-type defaults if graph grouping fails. Verification runs
-    after planning."""
+    Prefer Renovate, then LLM grouping, then dependency graph components with
+    default upgrade-type groups for unconnected findings. Use default grouping
+    for all findings if graph grouping fails. Verification runs after planning."""
     def __init__(self, manifest_tool: ManifestTool | None = None,
                  grouping_recommendation_agent: GroupingRecommendationAgent | None = None) -> None:
         self.manifest_tool = manifest_tool

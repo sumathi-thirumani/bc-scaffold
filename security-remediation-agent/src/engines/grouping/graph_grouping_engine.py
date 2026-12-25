@@ -52,12 +52,18 @@ class GraphGroupingEngine:
                     graph.add_edge(index, matches[0])
 
         bundles = []
+        singletons_by_manifest = defaultdict(list)
         for component in sorted(nx.connected_components(graph), key=min):
             items = [triage_items[index] for index in sorted(component)]
             ecosystem = (items[0].ecosystem or "unknown").lower()
+            if len(items) == 1:
+                singletons_by_manifest[(ecosystem, items[0].manifest_path or "")].extend(items)
+                continue
             label = min((item.package for item in items if not item.is_update), default=items[0].package, key=str.casefold)
             bundles.append(RemediationPackageBundle(
                 ecosystem=ecosystem, groupName=f"{ecosystem}/dependencies/{label}",
                 severity=DefaultGroupingEngine.bundle_severity(items), packages=items,
             ))
+        for items in singletons_by_manifest.values():
+            bundles.extend(DefaultGroupingEngine.group_packages(items))
         return bundles
