@@ -1,59 +1,73 @@
-"""Select the verification engine for an ecosystem and hand it a manifest and recommendations."""
-import logging
+"""Select a verification engine for an ecosystem."""
+
 import json
+import re
+from pathlib import PurePosixPath
 
-from .dotnet_verification_engine import DOTNET_ECOSYSTEMS, DotNetVerificationEngine
-from .npm_verification_engine import NPM_ECOSYSTEMS, NpmVerificationEngine
-from .pip_verification_engine import PYTHON_ECOSYSTEMS, PythonVerificationEngine
-from .yarn_verification_engine import YarnVerificationEngine
-from .verification_engine import ManifestFile, UnsupportedVerification, VerificationEngine
-
-logger = logging.getLogger(__name__)
+from .adapters.npm_verification_engine import NpmVerificationEngine
+from .adapters.pnpm_verification_engine import PnpmVerificationEngine
+from .adapters.yarn_verification_engine import YarnClassicVerificationEngine, YarnBerryVerificationEngine
+from .adapters.resolver_verification_engine import PipCandidateVerificationEngine, PoetryCandidateVerificationEngine, DotNetCandidateVerificationEngine
+from .verification_engine import VerificationEngine
 
 
 class VerificationEngineFactory:
-    """Select an ecosystem engine and normalize verification failures.
-
-    Core idea: create a fresh engine per manifest to keep baseline state local.
-    Unsupported inputs or resolver errors leave affected recommendations unverified
-    and preserve diagnostic messages for reporting."""
-    _ENGINES = (
-        (frozenset({"yarn"}), YarnVerificationEngine),
-        (NPM_ECOSYSTEMS, NpmVerificationEngine),
-        (PYTHON_ECOSYSTEMS, PythonVerificationEngine),
-        (DOTNET_ECOSYSTEMS, DotNetVerificationEngine),
-    )
-
-    def create(self, ecosystem: str) -> VerificationEngine:
-        normalized = (ecosystem or "").lower()
-        for ecosystems, engine_type in self._ENGINES:
-            if normalized in ecosystems:
-                return engine_type()
-        raise UnsupportedVerification(f"Resolution-only verification is not supported for {ecosystem}")
-
-    def verify(self, ecosystem: str, manifest_file: ManifestFile, recommendations: list,
-               compatible_versions: list | None = None, runner_context=None) -> list[list[str]]:
-        """Verified versions per recommendation; empty where unsupported, unresolved or failed."""
-        try:
-            engine = self.create(ecosystem)
-            if ecosystem.lower() in NPM_ECOSYSTEMS:
-                manager = json.loads(manifest_file.content).get("packageManager", "")
-                if manager.startswith("yarn@") or (manifest_file.lock_path or "").endswith("yarn.lock"):
-                    engine = YarnVerificationEngine()
-            return engine.verify(manifest_file, recommendations, compatible_versions, runner_context)
-        except Exception as exc:
-            logger.warning("Verification failed for %s: %s", manifest_file.path, exc)
-            message = ("Verification skipped: manifest baseline failed; see manifest note"
-                       if manifest_file.baseline_failed else str(exc) or type(exc).__name__)
-            if isinstance(exc, UnsupportedVerification) and not manifest_file.baseline_failed:
-                message = f"Verification unsupported: {message}"
-            self.mark_failed(recommendations, message)
-            return [[] for _ in recommendations]
-
     @staticmethod
-    def mark_failed(recommendations, message: str) -> None:
-        for recommendation in recommendations:
-            for candidate in recommendation.qualifying_upgrade_versions:
-                candidate.isVerified = False
-                candidate.verification_status = "FAILED"
-                candidate.verification_message = message
+    async def _yarn_engine(manifest, repo, ref, manifest_tool):
+        owner, name = repo.get("owner"), repo.get("repo") or repo.get("name")
+        lock_path = (PurePosixPath(manifest).parent / "yarn.lock").as_posix()
+        content = await manifest_tool.get(owner, name, lock_path, ref)
+        if not content:
+            raise ValueError(f"Yarn verification requires yarn.lock: {lock_path}")
+        if re.search(r"^# yarn lockfile v1\s*$", content, re.MULTILINE):
+            return YarnClassicVerificationEngine()
+        if re.search(r"^__metadata:\s*$", content, re.MULTILINE):
+            return YarnBerryVerificationEngine()
+        raise ValueError(f"Unrecognized Yarn lockfile format: {lock_path}")
+
+    async def create(self, ecosystem: str, *, manifest, entries, repo, ref, manifest_tool) -> VerificationEngine:
+        ecosystem = ecosystem.lower()
+        if ecosystem == "poetry":
+            return PoetryCandidateVerificationEngine(ecosystem)
+        if ecosystem in {"pip", "pypi", "python", "uv"}:
+            return PipCandidateVerificationEngine(ecosystem)
+        if ecosystem in {"nuget", "dotnet"}:
+            return DotNetCandidateVerificationEngine(ecosystem)
+        if ecosystem == "pnpm":
+            return PnpmVerificationEngine()
+        if ecosystem == "yarn":
+            return await self._yarn_engine(manifest, repo, ref, manifest_tool)
+        if ecosystem in {"npm", "npm_and_yarn"}:
+            lockfiles = {PurePosixPath(triage.manifest_path.replace("\\", "/")).name
+                         for _, triage, _ in entries}
+            if "yarn.lock" in lockfiles and "pnpm-lock.yaml" in lockfiles:
+                raise ValueError("Ambiguous package manager: both Yarn and pnpm lockfiles exist")
+            if "yarn.lock" in lockfiles:
+                return await self._yarn_engine(manifest, repo, ref, manifest_tool)
+            if "pnpm-lock.yaml" in lockfiles:
+                return PnpmVerificationEngine()
+            owner, name = repo.get("owner"), repo.get("repo") or repo.get("name")
+            content = await manifest_tool.get(owner, name, manifest, ref)
+            if content is None:
+                raise ValueError(f"Manifest unavailable: {manifest}")
+            data = json.loads(content)
+            manager = str(data.get("packageManager") or "") if isinstance(data, dict) else ""
+            if manager.startswith("yarn@"):
+                return await self._yarn_engine(manifest, repo, ref, manifest_tool)
+            if manager.startswith("pnpm@"):
+                return PnpmVerificationEngine()
+            if not manager and not any(PurePosixPath(triage.manifest_path.replace("\\", "/")).name
+                                       in {"package-lock.json", "npm-shrinkwrap.json"} for _, triage, _ in entries):
+                parent = PurePosixPath(manifest).parent
+                yarn_lock = await manifest_tool.get(owner, name, (parent / "yarn.lock").as_posix(), ref)
+                pnpm_lock = await manifest_tool.get(owner, name, (parent / "pnpm-lock.yaml").as_posix(), ref)
+                npm_lock = await manifest_tool.get(owner, name, (parent / "package-lock.json").as_posix(), ref)
+                shrinkwrap = await manifest_tool.get(owner, name, (parent / "npm-shrinkwrap.json").as_posix(), ref)
+                if sum(item is not None for item in (yarn_lock, pnpm_lock, npm_lock, shrinkwrap)) > 1:
+                    raise ValueError("Ambiguous package manager: multiple lockfiles exist")
+                if yarn_lock is not None:
+                    return await self._yarn_engine(manifest, repo, ref, manifest_tool)
+                if pnpm_lock is not None:
+                    return PnpmVerificationEngine()
+            return NpmVerificationEngine()
+        raise ValueError(f"verification does not support ecosystem: {ecosystem}")

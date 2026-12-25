@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass, field
 from urllib.parse import quote
 
@@ -70,6 +71,8 @@ class NpmMetadataClient:
         self._retry_delay = retry_delay
         self._owns_client = client is None
         self._cache: dict[str, dict] = {}
+        self._release_cache: dict[tuple[str, str | None], list] = {}
+        self._spec_cache: dict[str, NpmSpec] = {}
         self._inflight: dict[str, asyncio.Task[dict]] = {}
         self._semaphore = asyncio.Semaphore(MAX_CONCURRENT_REQUESTS)
 
@@ -98,12 +101,14 @@ class NpmMetadataClient:
 
     async def _fetch_and_cache(self, package: str) -> dict:
         """Cache successful responses and release pending entries on every outcome."""
+        started = time.monotonic()
         try:
             metadata = await self._fetch(package)
             self._cache[package] = metadata
             return metadata
         finally:
             self._inflight.pop(package, None)
+            logger.info("npm registry metadata: package=%s elapsed=%.3fs", package, time.monotonic() - started)
 
     async def _fetch(self, package: str) -> dict:
         url = NPM_REGISTRY_URL.format(name=quote(package, safe=""))
@@ -155,6 +160,7 @@ class NpmMetadataClient:
         Unsupported ranges, incomplete paths and traversal limits fail closed.
         Raises NpmMetadataError when registry metadata cannot be loaded.
         """
+        started = time.monotonic()
         current = _parse_version(current_parent_version)
         if current is None:
             return []
@@ -177,15 +183,23 @@ class NpmMetadataClient:
             metadata = await self.get_many(sorted(names))
         except (httpx.HTTPError, ValueError) as error:
             raise NpmMetadataError(f"Cannot load npm metadata for {parent}: {error}") from error
-        release_cache: dict[str, list] = {}
         checked: set[tuple[str, str]] = set()
         expansions = 0
+        total_expansions = 0
 
         def releases(name):
             key = name.casefold()
-            if key not in release_cache:
-                release_cache[key] = _releases(metadata.get(key), node_version)
-            return release_cache[key]
+            cache_key = (key, node_version)
+            if cache_key not in self._release_cache:
+                self._release_cache[cache_key] = _releases(metadata.get(key), node_version)
+            return self._release_cache[cache_key]
+
+        def npm_spec(requirement):
+            if not isinstance(requirement, str):
+                return NpmSpec(requirement)
+            if requirement not in self._spec_cache:
+                self._spec_cache[requirement] = NpmSpec(requirement)
+            return self._spec_cache[requirement]
 
         def safe_target(raw):
             try:
@@ -201,7 +215,7 @@ class NpmMetadataClient:
 
         def safe(name, raw, manifest, ancestors):
             """Return (is_safe, ancestor keys a success depended on through cycles)."""
-            nonlocal expansions
+            nonlocal expansions, total_expansions
             key = (name, raw)
             if name == child:
                 return safe_target(raw), frozenset()
@@ -210,6 +224,7 @@ class NpmMetadataClient:
             if key in ancestors:
                 return True, frozenset({key})  # Other edges are checked by the ancestor.
             expansions += 1
+            total_expansions += 1
             if expansions > MAX_EXPANSIONS or len(ancestors) >= MAX_DEPTH:
                 return False, frozenset()
             requirements: dict[str, list] = {}
@@ -225,7 +240,7 @@ class NpmMetadataClient:
             for dependency, constraints in requirements.items():
                 options = releases(dependency)
                 try:
-                    specs = [NpmSpec(requirement) for requirement in constraints]
+                    specs = [npm_spec(requirement) for requirement in constraints]
                     options = [entry for entry in options if all(spec.match(entry[0]) for spec in specs)]
                 except (ValueError, TypeError):
                     return False, frozenset()
@@ -242,12 +257,18 @@ class NpmMetadataClient:
             return True, cycles - {key}
 
         candidates = []
+        examined = 0
         for _, raw, manifest in releases(parent):
             if _parse_version(raw) is None or _parse_version(raw) <= current:
                 continue
+            examined += 1
             expansions = 0
             if safe(parent, raw, manifest, frozenset())[0]:
                 candidates.append(raw)
+        logger.info(
+            "npm recommendation traversal: parent=%s child=%s releases=%d expansions=%d candidates=%d elapsed=%.3fs",
+            parent, child, examined, total_expansions, len(candidates), time.monotonic() - started,
+        )
         return candidates
 
 

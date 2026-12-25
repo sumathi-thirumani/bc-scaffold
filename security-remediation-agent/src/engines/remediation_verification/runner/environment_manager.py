@@ -1,0 +1,150 @@
+"""Provision and use a dynamically selected toolchain through mise."""
+
+import os
+import shutil
+import subprocess
+import time
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+
+class EnvironmentManager:
+    @staticmethod
+    def find_mise() -> str | None:
+        """Find an installed mise, including Windows locations missing from PATH."""
+        explicit = os.environ.get("MISE_EXECUTABLE")
+        if explicit:
+            path = Path(explicit).expanduser()
+            if not path.is_file():
+                raise RuntimeError("MISE_EXECUTABLE does not point to a file")
+            return str(path.resolve())
+        existing = shutil.which("mise")
+        if existing or os.name != "nt":
+            return existing
+
+        import winreg
+        paths = []
+        for hive, key_name in ((winreg.HKEY_CURRENT_USER, r"Environment"),
+                               (winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment")):
+            try:
+                with winreg.OpenKey(hive, key_name) as key:
+                    value, _ = winreg.QueryValueEx(key, "Path")
+                    paths.append(os.path.expandvars(value))
+            except OSError:
+                continue
+        for directory in (Path.home() / ".local" / "bin", Path.home() / "scoop" / "shims"):
+            paths.append(str(directory))
+        local_app_data = os.environ.get("LOCALAPPDATA")
+        if local_app_data:
+            paths.append(str(Path(local_app_data) / "Microsoft" / "WinGet" / "Links"))
+        return shutil.which("mise", path=os.pathsep.join(paths))
+
+    def __init__(
+        self,
+        tools: Sequence[str],
+        workspace: str | Path,
+        *,
+        env: Mapping[str, str] | None = None,
+    ):
+        if isinstance(tools, str) or not tools:
+            raise ValueError("Provide a list of tool versions, e.g. ['python@3.9']")
+        if any(not tool or tool.startswith("-") for tool in tools):
+            raise ValueError("Invalid mise tool specification")
+
+        self.tools = tuple(tools)
+        self.workspace = Path(workspace).resolve()
+        self.mise = self.find_mise()
+        if self.mise is None:
+            raise RuntimeError("mise is not installed or on PATH; install mise or set MISE_EXECUTABLE")
+
+        # Keep runner essentials, not the agent's credentials or virtualenv.
+        allowed = (
+            "PATH", "USER", "SYSTEMROOT", "WINDIR",
+            "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL",
+            "SSL_CERT_FILE", "SSL_CERT_DIR",
+        )
+        self.env = {key: os.environ[key] for key in allowed if key in os.environ}
+        self.env.update(env or {})
+        # Do not let package managers discover credentials in the agent's home.
+        home = self.workspace / ".verification-home"
+        home.mkdir(parents=True, exist_ok=True)
+        self.env.update(
+            HOME=str(home),
+            USERPROFILE=str(home),
+            XDG_CONFIG_HOME=str(home / ".config"),
+            XDG_DATA_HOME=str(home / ".local" / "share"),
+            XDG_CACHE_HOME=str(home / ".cache"),
+            MISE_CONFIG_DIR=str(home / ".config" / "mise"),
+            MISE_DATA_DIR=str(home / ".local" / "share" / "mise"),
+            MISE_CACHE_DIR=str(home / ".cache" / "mise"),
+        )
+        self.env.update(MISE_NO_CONFIG="1", MISE_ACTIVATE_AGGRESSIVE="1")
+        for key in ("VIRTUAL_ENV", "PYTHONHOME", "PYTHONPATH"):
+            self.env.pop(key, None)
+        self.deadline: float | None = None
+
+    def set_deadline(self, seconds: float) -> None:
+        """Bound all later commands to a total budget measured from now."""
+        self.deadline = time.monotonic() + seconds
+
+    def _bounded(self, timeout: int, command: Sequence[str]) -> float:
+        if self.deadline is None:
+            return timeout
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired(list(command), 0)
+        return min(timeout, remaining)
+
+    def provision(self, timeout: int = 600, additional_tools: Sequence[str] = ()) -> subprocess.CompletedProcess[str]:
+        """Install the supplied tools. Raise if provisioning fails."""
+        return self._run(["install", *self.tools, *additional_tools], timeout, check=True)
+
+    def execute(
+        self, command: Sequence[str], timeout: int | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        """Execute a verification command and return its result."""
+        if isinstance(command, str) or not command:
+            raise ValueError("Provide command arguments as a list")
+        if timeout is None:
+            raw_timeout = os.environ.get("SECURITY_REMEDIATION_COMMAND_TIMEOUT", "300")
+            try:
+                timeout = int(raw_timeout)
+                if timeout <= 0:
+                    raise ValueError
+            except ValueError as error:
+                raise ValueError("SECURITY_REMEDIATION_COMMAND_TIMEOUT must be a positive number of seconds") from error
+        return self._run(["exec", *self.tools, "--", *command], timeout)
+
+    def execute_at(self, command: Sequence[str], cwd: str | Path,
+                   extra_env: Mapping[str, str] | None = None,
+                   timeout: int | None = None) -> subprocess.CompletedProcess[str]:
+        """Run a provisioned tool in a directory inside the verification workspace."""
+        target = Path(cwd).resolve()
+        if not target.is_relative_to(self.workspace):
+            raise ValueError("Command directory must be inside the verification workspace")
+        if isinstance(command, str) or not command:
+            raise ValueError("Provide command arguments as a list")
+        if timeout is None:
+            raw_timeout = os.environ.get("SECURITY_REMEDIATION_COMMAND_TIMEOUT", "300")
+            try:
+                timeout = int(raw_timeout)
+                if timeout <= 0:
+                    raise ValueError
+            except ValueError as error:
+                raise ValueError("SECURITY_REMEDIATION_COMMAND_TIMEOUT must be a positive number of seconds") from error
+        return self._run(["exec", *self.tools, "--", *command], timeout,
+                         cwd=target, extra_env=extra_env)
+
+    def _run(
+        self, arguments: list[str], timeout: int, *, check: bool = False,
+        cwd: Path | None = None, extra_env: Mapping[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [self.mise, *arguments],
+            cwd=cwd or self.workspace,
+            env={**self.env, **(extra_env or {})},
+            capture_output=True,
+            text=True,
+            timeout=self._bounded(timeout, arguments),
+            check=check,
+            stdin=subprocess.DEVNULL,
+        )

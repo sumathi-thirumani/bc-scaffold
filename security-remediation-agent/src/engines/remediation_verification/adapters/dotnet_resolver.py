@@ -7,7 +7,7 @@ from pathlib import Path
 
 from packaging.version import InvalidVersion, Version
 
-from .verification_engine import ResolutionConflict, UnsupportedVerification, VerificationEngine, run
+from ..verification_engine import ResolutionConflict, UnsupportedVerification, run
 
 DOTNET_ECOSYSTEMS = frozenset({"nuget"})
 PROJECT_SUFFIXES = frozenset({".csproj", ".fsproj", ".vbproj"})
@@ -19,12 +19,14 @@ def _local(tag):
     return tag.rsplit("}", 1)[-1]
 
 
-class DotNetVerificationEngine(VerificationEngine):
+class DotNetResolver:
     """Verify inline NuGet pins using an isolated dotnet restore.
 
     Core idea: replace selected references, reject downgrade/constraint warnings,
     and confirm the requested versions in project.assets.json. Central package
     versions without inline overrides require a richer snapshot and are unsupported."""
+    def _run_command(self, *args):
+        return run(*args)
     @staticmethod
     def normalize_name(name):
         return name.casefold()
@@ -40,9 +42,10 @@ class DotNetVerificationEngine(VerificationEngine):
         path = snapshot / manifest
         self._pin_project(path, upgrades)
         # A stale lock file would fail restore in locked mode once versions change.
-        (snapshot / project / "packages.lock.json").unlink(missing_ok=True)
+        if upgrades:
+            (snapshot / project / "packages.lock.json").unlink(missing_ok=True)
         try:
-            run(["dotnet", "restore", manifest.name, "--nologo", "--verbosity", "minimal",
+            self._run_command(["dotnet", "restore", manifest.name, "--nologo", "--verbosity", "minimal",
                  "-p:EnableWindowsTargeting=true", STRICT_WARNINGS], snapshot / project, self._env())
         except UnsupportedVerification:
             raise
@@ -114,12 +117,29 @@ class DotNetVerificationEngine(VerificationEngine):
     def _check_resolved(self, assets, upgrades):
         if not assets.exists():
             raise ValueError("dotnet restore did not produce obj/project.assets.json")
-        libraries = json.loads(assets.read_text(encoding="utf-8")).get("libraries", {})
-        resolved = {}
-        for key in libraries:
-            name, _, version = key.partition("/")
-            resolved.setdefault(name.casefold(), set()).add(version)
-        unmet = {name: version for name, version in upgrades.items()
-                 if not any(self._same_version(found, version) for found in resolved.get(name.casefold(), ()))}
+        if not upgrades:
+            return
+        data = json.loads(assets.read_text(encoding="utf-8"))
+        targets = data.get("targets") or {}
+        frameworks = (data.get("project") or {}).get("frameworks") or {}
+        if not targets or not frameworks:
+            raise ValueError("dotnet assets lack target framework information needed to verify pins")
+        unmet = {}
+        for name, version in upgrades.items():
+            required_targets = []
+            for target, packages in targets.items():
+                framework = frameworks.get(target.split("/", 1)[0])
+                if not isinstance(framework, dict):
+                    raise ValueError(f"dotnet assets lack framework information for target {target}")
+                dependencies = framework.get("dependencies") or {}
+                if not any(declared.casefold() == name.casefold() for declared in dependencies):
+                    continue
+                required_targets.append(target)
+                if not any(key.partition("/")[0].casefold() == name.casefold()
+                           and self._same_version(key.partition("/")[2], version)
+                           for key in packages):
+                    unmet.setdefault(name, []).append(target)
+            if not required_targets:
+                unmet[name] = ["no target declares the package"]
         if unmet:
             raise ResolutionConflict(unmet, f"Resolved graph does not contain the requested pins: {unmet}")

@@ -26,10 +26,10 @@ NUGET_LOCKFILES = frozenset({"packages.lock.json"})
 LOCKFILE_NAMES = NPM_LOCKFILES | NUGET_LOCKFILES | {"Pipfile.lock", "poetry.lock", "uv.lock"}
 NUGET_DECLARATION_SUFFIXES = frozenset({".csproj", ".fsproj", ".vbproj", ".props", ".targets"})
 PYTHON_MANIFEST_NAMES = frozenset({"Pipfile", "pyproject.toml"})
-NPM_ECOSYSTEMS = frozenset({"npm", "npm_and_yarn", "yarn"})
+NPM_ECOSYSTEMS = frozenset({"npm", "npm_and_yarn", "yarn", "pnpm"})
 PIP_ECOSYSTEMS = frozenset({"pip", "pypi", "python", "uv"})
 POETRY_ECOSYSTEMS = frozenset({"poetry"})
-NUGET_ECOSYSTEMS = frozenset({"nuget"})
+NUGET_ECOSYSTEMS = frozenset({"nuget", "dotnet"})
 RENOVATE_CONFIG_PATHS = (
     "renovate.json5", ".github/renovate.json5", "renovate.json", ".github/renovate.json",
     ".renovaterc", ".renovaterc.json", ".gitlab/renovate.json", ".gitlab/renovate.json5",

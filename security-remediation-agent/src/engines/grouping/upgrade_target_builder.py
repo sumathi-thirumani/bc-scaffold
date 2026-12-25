@@ -57,7 +57,8 @@ class UpgradeTargetBuilder:
                 group["affected_packages"].add(package.package)
                 group["is_update"] = group["is_update"] or package.is_update
                 for note in package.notes.splitlines():
-                    if "used --legacy-peer-deps; peer compatibility was not checked" in note and note not in group["notes"]:
+                    if ("used --legacy-peer-deps; peer compatibility was not checked" in note
+                            or "peer dependency warnings do not fail verification" in note) and note not in group["notes"]:
                         group["notes"].append(note)
                 recommendation = next((r for r in package.package_upgrade_recommendations
                                        if r.package.casefold() == entry["package"].casefold()), None)

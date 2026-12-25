@@ -21,6 +21,7 @@ $RECYCLE.BIN/
 
 # Logs
 *.log
+security-remediation-agent/logs/
 
 # Python cache files
 __pycache__/

@@ -11,56 +11,23 @@ from packaging.version import InvalidVersion, Version
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
 
-from .verification_engine import UnsupportedVerification, VerificationEngine, run
+from ..verification_engine import UnsupportedVerification, run
 
 PYTHON_ECOSYSTEMS = frozenset({"pip", "pypi", "python", "poetry", "uv"})
 
 
-class PythonVerificationEngine(VerificationEngine):
+class PythonResolver:
     """Verify Python pins with uv pip compile and joint constraints.
 
     Core idea: replace selected requirement specifiers, retain unrelated constraints,
     compile the graph, and confirm selected versions in the output. Native Poetry
     and uv workspace resolution are unsupported unless handled by Poetry dry-run."""
+    def _run_command(self, *args):
+        return run(*args)
     @staticmethod
     def normalize_name(name):
         return canonicalize_name(name)
 
-    def verify(self, manifest_file, recommendations, compatible_versions=None, runner_context=None):
-        versions = {item.version_detected for item in (runner_context or [])
-                    if item.ecosystem == 'python' and item.version_detected}
-        self._python_version = next(iter(versions)) if len(versions) == 1 else None
-        if self._python_version and not re.fullmatch(r'\d+\.\d+(?:\.\d+)?', self._python_version):
-            raise UnsupportedVerification('Detected project Python must be a numeric major.minor version')
-        data = tomlkit.parse(manifest_file.content) if manifest_file.path.endswith('pyproject.toml') else {}
-        self._native_uv = bool(manifest_file.lock_path and manifest_file.lock_path.endswith('uv.lock'))
-        if self._native_uv and manifest_file.unsupported_reason:
-            raise UnsupportedVerification(manifest_file.unsupported_reason)
-        if self._native_uv and manifest_file.lock_content is None:
-            raise UnsupportedVerification('Native uv verification requires uv.lock')
-        self._uv_lock_path = manifest_file.lock_path
-        self._poetry_project = bool(data.get('tool', {}).get('poetry', {}).get('dependencies'))
-        if self._native_uv:
-            manifest_file.verification_note = ('Verification uses uv lock --dry-run with exact candidate constraints '
-                'and existing declarations in a temporary workspace. Dependencies are not installed; '
-                'resolution does not verify the application build or runtime. uv lock resolves for the project Python range; '
-                'the configured interpreter does not restrict that range.')
-        elif self._poetry_project:
-            if not manifest_file.lock_path or manifest_file.lock_content is None:
-                raise UnsupportedVerification('Poetry dry-run verification requires poetry.lock')
-            manifest_file.verification_note = ('Verification uses poetry update --dry-run with exact candidate pins; '
-                'no project dependencies are installed. Resolution does not verify an application build.')
-        elif self._python_version:
-            manifest_file.verification_note = (f'uv verification targets Python {self._python_version} '
-                                               'from the workflow python_version input; '
-                                               'this may not match the deployed runtime.')
-        if manifest_file.path.endswith('pyproject.toml') and not self._poetry_project and not self._native_uv:
-            detail = (
-                "Verification uses uv resolution of static project dependencies; poetry.lock is not used. "
-                "Resolution uses the runner platform and does not verify a Poetry lock."
-            )
-            manifest_file.verification_note = ' '.join(filter(None, [manifest_file.verification_note, detail]))
-        return super().verify(manifest_file, recommendations, compatible_versions)
 
     def run_resolver(self, snapshot, project, targets):
         """Compile one supported Python manifest with exact constraints and confirm selected versions."""
@@ -91,7 +58,7 @@ class PythonVerificationEngine(VerificationEngine):
                    "--only-binary", ":all:", "--output-file", output.name]
         if getattr(self, '_python_version', None):
             command.extend(['--python-version', self._python_version])
-        run(command, snapshot / project)
+        self._run_command(command, snapshot / project)
         resolved = self._resolved_versions(output)
         for name, version in upgrades.items():
             if resolved.get(canonicalize_name(name)) != version:
@@ -152,7 +119,7 @@ class PythonVerificationEngine(VerificationEngine):
         command = ['uv', 'lock', '--dry-run', '--no-build']
         if self._python_version:
             command.extend(['--python', self._python_version])
-        run(command, root)
+        self._run_command(command, root)
 
     def _run_poetry_dry_run(self, manifest, upgrades):
         document = tomlkit.parse(manifest.read_text(encoding='utf-8'))
@@ -191,8 +158,8 @@ class PythonVerificationEngine(VerificationEngine):
                'POETRY_NO_INTERACTION': '1'}
         if self._python_version:
             interpreter = self._find_interpreter(self._python_version, manifest.parent)
-            run(['poetry', 'env', 'use', interpreter, '--no-interaction', '--no-ansi'], manifest.parent, env)
-        run(['poetry', 'update', *sorted(pins), '--dry-run', '--no-interaction', '--no-ansi'], manifest.parent, env)
+            self._run_command(['poetry', 'env', 'use', interpreter, '--no-interaction', '--no-ansi'], manifest.parent, env)
+        self._run_command(['poetry', 'update', *sorted(pins), '--dry-run', '--no-interaction', '--no-ansi'], manifest.parent, env)
 
     @staticmethod
     def _unsupported_declaration_message(name, declaration):
@@ -309,3 +276,11 @@ class PythonVerificationEngine(VerificationEngine):
             if len(specs) == 1 and specs[0].operator == "==":
                 resolved[canonicalize_name(requirement.name)] = specs[0].version
         return resolved
+
+
+class PipResolver(PythonResolver):
+    """Entry point for pip, PyPI, Python, and uv verification."""
+
+
+class PoetryResolver(PythonResolver):
+    """Entry point for Poetry verification using the shared Python resolver."""
