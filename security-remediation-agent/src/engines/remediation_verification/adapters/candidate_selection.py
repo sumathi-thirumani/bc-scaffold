@@ -91,35 +91,42 @@ def ordered_entries(entries):
 
 
 def rank_entries(entries) -> list[VerificationBundle]:
-    """Rank only the recommendations selected for a single manifest."""
+    """Consolidate each manifest's recommendations into unique ranked packages."""
     entries = ordered_entries(entries)
-    common_versions = {}
-    for _, triage, recommendation in entries:
-        name = _package_key(recommendation.package, triage.ecosystem)
-        qualifying = {candidate.version for candidate in recommendation.qualifying_upgrade_versions}
-        common_versions[name] = common_versions[name] & qualifying if name in common_versions else qualifying
-
+    packages = {}
     result = []
-    sorted_common_versions = {}
-    previous = None
     for number, (bundle, triage, recommendation) in enumerate(entries, start=1):
-        if bundle is not previous:
-            result.append(VerificationBundle(
-                group=bundle.groupName, severity=bundle.severity,
-                severity_number=_severity_rank(bundle.severity), ranked_packages=[],
-            ))
-            previous = bundle
-        package_key = _package_key(recommendation.package, triage.ecosystem)
-        key = (package_key, triage.ecosystem)
-        if key not in sorted_common_versions:
-            sorted_common_versions[key] = _sorted_versions(common_versions[package_key], triage.ecosystem)
-        result[-1].ranked_packages.append(RankedPackage(
-            number=number, package=recommendation.package,
-            versions=ranked_candidate_versions(recommendation, triage.compatible_version(recommendation.package), triage.ecosystem),
-            qualifying_versions=list(sorted_common_versions[key]),
-            current_version=recommendation.from_version,
-        ))
-    return result
+        key = _package_key(recommendation.package, triage.ecosystem)
+        versions = ranked_candidate_versions(recommendation, triage.compatible_version(recommendation.package), triage.ecosystem)
+        qualifying = {candidate.version for candidate in recommendation.qualifying_upgrade_versions}
+        if key not in packages:
+            target_bundle = next((item for source, item in result if source is bundle), None)
+            if target_bundle is None:
+                target_bundle = VerificationBundle(group=bundle.groupName, severity=bundle.severity,
+                    severity_number=_severity_rank(bundle.severity), ranked_packages=[])
+                result.append((bundle, target_bundle))
+            package = RankedPackage(number=number, package=recommendation.package,
+                versions=[], current_version=recommendation.from_version, recommendation_numbers=[])
+            target_bundle.ranked_packages.append(package)
+            packages[key] = (package, triage.ecosystem, qualifying)
+        package, ecosystem, common = packages[key]
+        package.recommendation_numbers.append(number)
+        package.versions.extend(version for version in versions if version not in package.versions)
+        if not package.current_version and recommendation.from_version:
+            package.current_version = recommendation.from_version
+        packages[key] = (package, ecosystem, common & qualifying)
+
+    for package, ecosystem, common in packages.values():
+        package.qualifying_versions = _sorted_versions(common, ecosystem)
+        candidates = _sorted_versions(set(package.versions), ecosystem, reverse=True)
+        qualifying_candidates = [version for version in candidates if version in common]
+        if not qualifying_candidates and package.qualifying_versions:
+            qualifying_candidates = [package.qualifying_versions[-1]]
+        other_candidates = [version for version in candidates if version not in common and version != package.current_version]
+        package.versions = qualifying_candidates + other_candidates
+        if package.current_version in candidates and package.current_version not in package.versions:
+            package.versions.append(package.current_version)
+    return [bundle for _, bundle in result]
 
 
 def rank(plans) -> list[VerificationBundle]:

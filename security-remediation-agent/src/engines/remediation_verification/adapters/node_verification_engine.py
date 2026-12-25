@@ -13,7 +13,7 @@ from ..schemas.candidate_verification_result import (
 from ..schemas.verification_conflict import summarize
 from ..runner.baseline_verifier import BaselineVerifier
 from ..runner.diagnostics import classify_failure, redact_diagnostic
-from .phase_verification_engine import PhaseVerificationEngine, VerificationLimitReached
+from .phase_verification_engine import PhaseVerificationEngine
 
 logger = logging.getLogger(__name__)
 
@@ -21,8 +21,10 @@ logger = logging.getLogger(__name__)
 @lru_cache(maxsize=4096)
 def _classify_update(current_version, candidate_version):
     """Classify a version pair once across recommendations and phases."""
-    current = parse_candidate_version(current_version, "npm")
     candidate = parse_candidate_version(candidate_version, "npm")
+    if not current_version:
+        return "major"
+    current = parse_candidate_version(current_version, "npm")
     if candidate <= current:
         return "other"
     if candidate.major != current.major:
@@ -126,9 +128,6 @@ class NodeVerificationEngine(PhaseVerificationEngine):
                     result.verification_reason = VerificationReason.UNSUPPORTED
                     result.verification_notes = f"Package is not declared in package.json: {package.package}"
                     continue
-                if self.verification_limit_reached():
-                    result.verification_notes = f"Candidate verification command limit ({self._command_limit}) reached."
-                    continue
                 if name not in selected:
                     metadata, incompatibility = self.inspect_candidate(environment, package.package, version)
                     self.record_candidate_evidence(result, version, metadata)
@@ -149,20 +148,16 @@ class NodeVerificationEngine(PhaseVerificationEngine):
         if not selected:
             logger.info("No qualifying first-ranked %s versions selected for %s verification", phase, self.manager_name)
             return results
-        try:
-            self.consume_verification_command()
-        except VerificationLimitReached as error:
-            for _, package_results, _ in selected.values():
-                for result in package_results:
-                    result.verification_notes = str(error)
-            return results
         started = time.monotonic()
         try:
             logger.info("Verifying %s %s set: %s", self.manager_name, phase,
                         [(name, data[0]) for name, data in selected.items()])
             manifest.write_text(json.dumps(data), encoding="utf-8")
             logger.info("%s %s verification command: %s", self.manager_name, phase, verification_command)
-            outcome = environment.execute(verification_command)
+            try:
+                outcome = environment.execute(verification_command)
+            finally:
+                self.record_verification_attempt()
             success = outcome.returncode == 0
             message = redact_diagnostic((outcome.stderr or outcome.stdout or f"{self.manager_name} resolution failed").strip())
             if not success:

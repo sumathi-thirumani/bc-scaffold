@@ -17,3 +17,4 @@ class RankedPackage:
     versions: list[str]
     qualifying_versions: list[str] = field(default_factory=list)
     current_version: str = ""
+    recommendation_numbers: list[int] = field(default_factory=list)

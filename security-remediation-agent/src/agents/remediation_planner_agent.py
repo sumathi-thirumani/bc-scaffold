@@ -5,6 +5,7 @@ from ..llm.grouping_recommendation_agent import GroupingRecommendationAgent
 from ..engines.grouping import (
     DefaultGroupingEngine, LlmGroupingEngine, RenovateGroupingEngine, UpgradeTargetBuilder,
 )
+from ..engines.grouping.graph_grouping_engine import GraphGroupingEngine
 from ..models.remediation_plan import RemediationPlan, RemediationPackageBundle
 from ..models.security_package_triage import SecurityPackageTriage
 from ..models.security_remediation_context import SecurityRemediationContext
@@ -16,10 +17,9 @@ logger = logging.getLogger(__name__)
 class RemediationPlannerAgent:
     """Turn reviewed triage findings into remediation bundles and upgrade targets.
 
-    Core idea: apply repository Renovate groups, or ecosystem/upgrade-type defaults,
-    then consolidate shared parents within each manifest using common qualifying
-    versions and reviewed compatibility limits. Without Renovate groups, LLM grouping is used
-    when enabled. Verification runs after planning."""
+    Prefer Renovate, then LLM grouping, then dependency graph components; use
+    ecosystem/upgrade-type defaults if graph grouping fails. Verification runs
+    after planning."""
     def __init__(self, manifest_tool: ManifestTool | None = None,
                  grouping_recommendation_agent: GroupingRecommendationAgent | None = None) -> None:
         self.manifest_tool = manifest_tool
@@ -46,7 +46,13 @@ class RemediationPlannerAgent:
             try:
                 return await LlmGroupingEngine.group_packages(triage_items, self.grouping_recommendation_agent)
             except Exception as exc:
-                logger.warning("LLM grouping failed; using default grouping: %s", exc)
+                logger.warning("LLM grouping failed; using dependency graph grouping: %s", exc)
+        try:
+            bundles = GraphGroupingEngine.group_packages(triage_items)
+            logger.info("Dependency graph grouping created %d bundles from %d findings", len(bundles), len(triage_items))
+            return bundles
+        except Exception as exc:
+            logger.warning("Dependency graph grouping failed; using default grouping: %s", exc)
         return DefaultGroupingEngine.group_packages(triage_items)
 
     async def plan(

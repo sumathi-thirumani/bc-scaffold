@@ -24,15 +24,13 @@ def verify_with_retries(self, bundles, environment, verification_command, phase,
     # Keep duplicate recommendations together so one package is not installed twice.
     unique = {}
     for result in failures:
-        if result.verification_notes and result.verification_notes.startswith("timeout:"):
-            continue
         bundle, package = packages[result.number]
         unique.setdefault((self.normalize_candidate_name(package.package), package.versions[0]), (bundle, package))
 
     identified_failures = set()
 
     def retry_remaining(items, diagnostic):
-        if not items or self.verification_limit_reached():
+        if not items:
             return
         # Only attribute a failure when the output names an exact selected package
         # and version; a transitive dependency alone does not identify its parent.
@@ -50,8 +48,6 @@ def verify_with_retries(self, bundles, environment, verification_command, phase,
         # Retrying the same failed set cannot isolate a conflict.
         parts = list(grouped.values()) if named or len(grouped) > 1 else []
         for part in parts:
-            if self.verification_limit_reached():
-                break
             subset = [replace(bundle, ranked_packages=[package]) for bundle, package in part]
             checked = self._verify_phase_base(
                 subset, environment, verification_command, phase, accepted)
@@ -81,10 +77,6 @@ def verify_with_retries(self, bundles, environment, verification_command, phase,
         if result.verification_result == VerificationOutcome.VERIFIED:
             continue
         bundle, package = packages[result.number]
-        if (result.verification_notes or "").startswith("timeout:"):
-            result.version_attempts.append({"version": package.versions[0], "status": "timeout",
-                                            "message": result.verification_notes})
-            continue
         key = (self.normalize_candidate_name(package.package), package.current_version,
                tuple(package.versions), tuple(package.qualifying_versions))
         if key in retried:
@@ -101,11 +93,6 @@ def verify_with_retries(self, bundles, environment, verification_command, phase,
                                         "message": result.verification_notes})
         partial_note = None
         for version in package.versions:
-            if self.verification_limit_reached():
-                result.verification_notes = (f"{result.verification_notes or 'Candidate verification failed.'} "
-                                             f"Candidate verification command limit ({self._command_limit}) reached; "
-                                             "remaining versions were not attempted.")
-                break
             if (version == package.versions[0] and
                     (initial_status == "incompatible_node" or
                      (self.normalize_candidate_name(package.package), version) in identified_failures)):
@@ -143,7 +130,7 @@ def verify_with_retries(self, bundles, environment, verification_command, phase,
             if timed_out:
                 result.verification_reason = retry.verification_reason
                 result.verification_notes = retry.verification_notes
-                break
+                continue
             if retry.verification_result == VerificationOutcome.VERIFIED:
                 result.verification_result = retry.verification_result
                 result.verified_version = retry.verified_version

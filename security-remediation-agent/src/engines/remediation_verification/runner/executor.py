@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import os
+from dataclasses import replace
 from subprocess import CalledProcessError, TimeoutExpired
 
 from .environment_manager import EnvironmentManager
@@ -12,21 +13,31 @@ from .workspace_manager import WorkspaceManager
 from ..schemas.candidate_verification_result import CandidateVerificationResult, VerificationOutcome, VerificationReason
 
 logger = logging.getLogger(__name__)
-DEFAULT_MANIFEST_BUDGET_SECONDS = 900
 
 
 def _unattempted(bundles, reason, detail):
-    return [CandidateVerificationResult(
+    results = [CandidateVerificationResult(
         number=package.number, package=package.package, versions=package.versions,
         qualifying_versions=package.qualifying_versions, current_version=package.current_version,
         verification_result=VerificationOutcome.NOT_ATTEMPTED,
         verification_reason=reason, verification_notes=_redact_diagnostic(detail),
     ) for bundle in bundles for package in bundle.ranked_packages]
+    return _expand_results(bundles, results)
 
 
-def _manifest_budget() -> float:
+def _expand_results(bundles, results):
+    """Map each unique package result back to its source recommendation entries."""
+    numbers = {package.number: package.recommendation_numbers or [package.number]
+               for bundle in bundles for package in bundle.ranked_packages}
+    return [replace(result, number=number)
+            for result in results for number in numbers.get(result.number, [result.number])]
+
+
+def _manifest_budget() -> float | None:
     """Total seconds one manifest may spend on baseline and candidate verification."""
-    raw = os.environ.get("SECURITY_REMEDIATION_MANIFEST_TIMEOUT", str(DEFAULT_MANIFEST_BUDGET_SECONDS))
+    raw = os.environ.get("SECURITY_REMEDIATION_MANIFEST_TIMEOUT", "").strip()
+    if not raw:
+        return None
     try:
         budget = float(raw)
         if budget <= 0:
@@ -94,7 +105,9 @@ class VerificationExecutor:
                     "stderr": as_text(getattr(error, "stderr", None)) or str(error),
                 }}
 
-            environment.set_deadline(_manifest_budget())
+            budget = _manifest_budget()
+            if budget is not None:
+                environment.set_deadline(budget)
             baseline_output = engine.verify_baseline(environment, prepared)
             result = baseline_output["baseline"]
             logger.info("Baseline verification status: %s", result["status"])
@@ -110,14 +123,15 @@ class VerificationExecutor:
                 output["candidate_results"] = _unattempted(bundles, reason, diagnostic)
             if result["status"] == "passed":
                 try:
-                    output["candidate_results"] = engine.verify(bundles, environment, baseline_output["command"])
-                    for candidate in output["candidate_results"]:
+                    results = engine.verify(bundles, environment, baseline_output["command"])
+                    for candidate in results:
                         logger.info("Candidate verification: number=%s package=%s status=%s verified_version=%s reason=%s",
                                     candidate.number, candidate.package, candidate.verification_result,
                                     candidate.verified_version, candidate.verification_reason)
                         for attempt in candidate.version_attempts:
                             logger.info("Version verification: number=%s package=%s version=%s status=%s",
                                         candidate.number, candidate.package, attempt["version"], attempt["status"])
+                    output["candidate_results"] = _expand_results(bundles, results)
                 except NotImplementedError as error:
                     logger.warning("Candidate verification is not implemented for %s", type(engine).__name__)
                     output["candidate_results"] = None

@@ -10,6 +10,7 @@ from packaging.version import InvalidVersion, Version
 
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
+from poetry.core.constraints.version import parse_constraint
 
 from ..verification_engine import UnsupportedVerification, run
 
@@ -28,6 +29,34 @@ class PythonResolver:
     def normalize_name(name):
         return canonicalize_name(name)
 
+    @staticmethod
+    def _scope_python(document, python_version):
+        """Narrow a temporary project to the selected Python, without expanding its support."""
+        if not python_version or not re.fullmatch(r'\d+\.\d+(?:\.\d+)?', python_version):
+            raise UnsupportedVerification('Verification requires a numeric Python major.minor or major.minor.patch version')
+        scoped = f'=={python_version}' if python_version.count('.') == 2 else f'=={python_version}.*'
+        requested = parse_constraint(scoped)
+        project = document.get('project')
+        poetry = document.get('tool', {}).get('poetry', {})
+        dependencies = poetry.get('dependencies', {})
+        values = [dependencies.get('python')]
+        if project is not None:
+            values.append(project.get('requires-python'))
+        for value in values:
+            if value is None:
+                continue
+            try:
+                allowed = isinstance(value, str) and parse_constraint(value).allows_all(requested)
+            except (ValueError, TypeError) as exc:
+                raise UnsupportedVerification(f'Cannot evaluate the project Python constraint: {value}') from exc
+            if not allowed:
+                raise UnsupportedVerification(f'Configured Python {python_version} is outside the project constraint {value}')
+        if project is not None:
+            project['requires-python'] = scoped
+        if 'python' in dependencies:
+            dependencies['python'] = scoped
+        return scoped
+
 
     def run_resolver(self, snapshot, project, targets):
         """Compile one supported Python manifest with exact constraints and confirm selected versions."""
@@ -39,7 +68,7 @@ class PythonResolver:
             self._run_uv_lock_dry_run(snapshot, upgrades)
             return
         if manifest.name == 'pyproject.toml' and getattr(self, '_poetry_project', False):
-            self._run_poetry_dry_run(snapshot / manifest, upgrades)
+            self._run_poetry_lock(snapshot / manifest, upgrades)
             return
         if manifest.name == "pyproject.toml":
             data = tomli.loads((snapshot / manifest).read_text(encoding="utf-8"))
@@ -47,6 +76,8 @@ class PythonResolver:
                 candidate = snapshot / parent / "pyproject.toml"
                 if candidate.exists() and tomli.loads(candidate.read_text(encoding="utf-8")).get("tool", {}).get("uv", {}).get("workspace"):
                     raise UnsupportedVerification("uv workspace verification requires a native workspace lock engine")
+            if self._python_version:
+                self._scope_python(data, self._python_version)
             self._pin_pyproject(snapshot / manifest, data, upgrades)
         if manifest.suffix in {".txt", ".in"}:
             self._pin_requirements(snapshot / manifest, upgrades)
@@ -104,6 +135,11 @@ class PythonResolver:
         pins = {canonicalize_name(name): version for name, version in upgrades.items()}
         if set(pins) - declared:
             raise UnsupportedVerification('uv candidates must be declared in a workspace manifest: ' + ', '.join(sorted(set(pins) - declared)))
+        if self._python_version:
+            for path in paths:
+                scoped_document = tomlkit.parse(path.read_text(encoding='utf-8'))
+                self._scope_python(scoped_document, self._python_version)
+                path.write_text(tomlkit.dumps(scoped_document), encoding='utf-8')
         document = tomlkit.parse(manifest.read_text(encoding='utf-8'))
         tool = document.setdefault('tool', tomlkit.table())
         uv = tool.setdefault('uv', tomlkit.table())
@@ -121,11 +157,16 @@ class PythonResolver:
             command.extend(['--python', self._python_version])
         self._run_command(command, root)
 
-    def _run_poetry_dry_run(self, manifest, upgrades):
+    def _run_poetry_lock(self, manifest, upgrades):
         document = tomlkit.parse(manifest.read_text(encoding='utf-8'))
         poetry = document['tool']['poetry']
         if document.get('project', {}).get('dependencies') or document.get('project', {}).get('optional-dependencies'):
             raise UnsupportedVerification('Mixed Poetry and project dependency declarations require a richer snapshot')
+        python_version = getattr(self, '_python_version', None)
+        if not python_version or not re.fullmatch(r'\d+\.\d+(?:\.\d+)?', python_version):
+            raise UnsupportedVerification('Poetry verification requires a numeric Python major.minor or major.minor.patch version')
+        dependencies = poetry.get('dependencies', {})
+        dependencies['python'] = self._scope_python(document, python_version)
         sections = [poetry.get('dependencies', {}), poetry.get('dev-dependencies', {})]
         sections.extend(group.get('dependencies', {}) for group in poetry.get('group', {}).values())
         pins = {canonicalize_name(name): version for name, version in upgrades.items()}
@@ -145,6 +186,27 @@ class PythonResolver:
                     continue
                 if isinstance(declaration, str):
                     section[name] = pins[key]
+                elif isinstance(declaration, list):
+                    requested = parse_constraint(dependencies['python'])
+                    matched = False
+                    for alternative in declaration:
+                        if not isinstance(alternative, dict):
+                            raise UnsupportedVerification(self._unsupported_declaration_message(name, declaration))
+                        condition = alternative.get('python')
+                        if condition is not None and not isinstance(condition, str):
+                            raise UnsupportedVerification(f'Cannot evaluate Python condition for {name}: {condition}')
+                        try:
+                            applies = condition is None or parse_constraint(condition).allows_any(requested)
+                        except (TypeError, ValueError) as exc:
+                            raise UnsupportedVerification(f'Cannot evaluate Python condition for {name}: {condition}') from exc
+                        if not applies:
+                            continue
+                        if 'version' not in alternative or any(item in alternative for item in ('git', 'url', 'path')):
+                            raise UnsupportedVerification(self._unsupported_declaration_message(name, declaration))
+                        alternative['version'] = pins[key]
+                        matched = True
+                    if not matched:
+                        raise UnsupportedVerification(f'No declaration of {name} applies to Python {python_version}')
                 elif isinstance(declaration, dict) and 'version' in declaration and not any(
                         item in declaration for item in ('git', 'url', 'path')):
                     declaration['version'] = pins[key]
@@ -159,7 +221,29 @@ class PythonResolver:
         if self._python_version:
             interpreter = self._find_interpreter(self._python_version, manifest.parent)
             self._run_command(['poetry', 'env', 'use', interpreter, '--no-interaction', '--no-ansi'], manifest.parent, env)
-        self._run_command(['poetry', 'update', *sorted(pins), '--dry-run', '--no-interaction', '--no-ansi'], manifest.parent, env)
+        command = ['poetry', 'lock', '--no-interaction', '--no-ansi']
+        poetry_version = Version(self._poetry_version)
+        if Version('1.1.1') <= poetry_version < Version('2.0.0'):
+            command.append('--no-update')
+        self._run_command(command, manifest.parent, env)
+        if pins:
+            lock_path = manifest.parent / 'poetry.lock'
+            if not lock_path.is_file():
+                raise ValueError('Poetry did not produce poetry.lock')
+            locked = tomlkit.parse(lock_path.read_text(encoding='utf-8'))
+            versions = {}
+            for package in locked.get('package', []):
+                name = canonicalize_name(str(package.get('name', '')))
+                versions.setdefault(name, set()).add(str(package.get('version', '')))
+            def matches(found, requested):
+                try:
+                    return Version(found) == Version(requested)
+                except InvalidVersion:
+                    return False
+            unmet = {name: version for name, version in pins.items()
+                     if not versions.get(name) or any(not matches(found, version) for found in versions[name])}
+            if unmet:
+                raise ValueError(f'Poetry lock did not resolve the requested versions: {unmet}')
 
     @staticmethod
     def _unsupported_declaration_message(name, declaration):

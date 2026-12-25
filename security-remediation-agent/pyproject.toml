@@ -34,6 +34,7 @@ dependencies = [
   "tomli>=2.4.1",
   "tomlkit>=0.13",
   "packaging>=23.0",
+  "networkx>=3.2,<4",
   "poetry-core>=2.0",
   "spdx-tools>=0.8.3",
   "semantic-version>=2.10.0",
