@@ -310,9 +310,8 @@ class PythonCompatibleVersionReviewer:
                 runner = self._run_poetry_up if is_poetry else (
                     self._run_uv_upsync if is_uv else self._run_pcu
                 )
-                version = EnvironmentManager.runtime_version(repo, "python")
                 args = (text, None if self.additional_updates else names)
-                candidates = await asyncio.to_thread(runner, *args, version) if version else await asyncio.to_thread(runner, *args)
+                candidates = await asyncio.to_thread(runner, *args)
                 if self.additional_updates:
                     first = entries[0][1]
                     constraints = self._declared_constraints(text) if is_uv and not is_poetry else {}

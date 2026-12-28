@@ -96,10 +96,9 @@ class NpmCompatibleVersionReviewer:
                 )
                 if package_text is None:
                     raise ValueError(f"cannot fetch {manifest_path} from {owner}/{repository}")
-                version = EnvironmentManager.runtime_version(repo, "npm") or EnvironmentManager.runtime_version(repo, "node")
                 args = (package_text, None if self.additional_updates else
                         {r.package for r in recommendations} | {name for _, name in parent_entries})
-                ncu_result = await asyncio.to_thread(self._run_npm_check_updates, *args, version) if version else await asyncio.to_thread(self._run_npm_check_updates, *args)
+                ncu_result = await asyncio.to_thread(self._run_npm_check_updates, *args)
             except (subprocess.SubprocessError, OSError, RuntimeError, ValueError) as exc:
                 logger.warning("npm-check-updates review failed for %s: %s", manifest_path, exc)
                 self._mark(recommendations, REVIEW_FAILED)

@@ -33,13 +33,32 @@ class NpmVerificationEngine(NodeVerificationEngine):
             return {"baseline": {"status": "execution_error", "exit_code": None, "stdout": "",
                                  "stderr": redact_diagnostic(f"Unable to determine npm version: {error}")},
                     "command": command}
+        if version is not None and version.major < 7:
+            # npm 7 supports Node 12 and strict peer checks. Install it only as
+            # an isolated verification tool, never in the project manifest.
+            tool_dir = environment.workspace / ".verification-tools"
+            try:
+                install = environment.execute(["npm", "install", "--prefix", str(tool_dir),
+                    "--no-save", "--ignore-scripts", "--no-audit", "--no-fund", "npm@7.24.2"])
+                if install.returncode:
+                    return {"baseline": {"status": "execution_error", "exit_code": install.returncode,
+                        "stdout": "", "stderr": redact_diagnostic(install.stderr or install.stdout or "npm tool installation failed")},
+                        "command": command}
+                npm_cli = tool_dir / "node_modules" / "npm" / "bin" / "npm-cli.js"
+                command = ["node", str(npm_cli), *command[1:]]
+                result = environment.execute(["node", str(npm_cli), "--version"])
+                version = SemVersion(result.stdout.strip()) if result.returncode == 0 else None
+            except (OSError, TimeoutExpired, ValueError) as error:
+                return {"baseline": {"status": "execution_error", "exit_code": None, "stdout": "",
+                    "stderr": redact_diagnostic(f"Unable to provision npm 7 for strict verification: {error}")},
+                    "command": command}
         if version is None or version.major < 7:
             found = str(version) if version else "unavailable"
-            return {"baseline": {"status": "unsupported", "exit_code": result.returncode,
+            return {"baseline": {"status": "unsupported", "exit_code": None,
                                  "stdout": "", "stderr": f"npm 7 or later is required for strict peer verification; found {found}."},
                     "command": command}
         logger.info("npm strict peer verification using npm %s", version)
-        return super().verify_baseline(environment, prepared)
+        return super().verify_baseline(environment, {**prepared, "command": command})
 
     async def prepare(self, *, manifest, entries, repo, ref, manifest_tool, runner_context):
         """Prepare the npm inputs for one declaration manifest."""
