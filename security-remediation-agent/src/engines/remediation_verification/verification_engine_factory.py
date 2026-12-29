@@ -15,8 +15,13 @@ class VerificationEngineFactory:
     @staticmethod
     async def _yarn_engine(manifest, repo, ref, manifest_tool):
         owner, name = repo.get("owner"), repo.get("repo") or repo.get("name")
-        lock_path = (PurePosixPath(manifest).parent / "yarn.lock").as_posix()
-        content = await manifest_tool.get(owner, name, lock_path, ref)
+        parent = PurePosixPath(manifest).parent
+        content = None
+        for directory in (parent, *parent.parents):
+            lock_path = (directory / "yarn.lock").as_posix()
+            content = await manifest_tool.get(owner, name, lock_path, ref)
+            if content:
+                break
         if not content:
             raise ValueError(f"Yarn verification requires yarn.lock: {lock_path}")
         if re.search(r"^# yarn lockfile v1\s*$", content, re.MULTILINE):

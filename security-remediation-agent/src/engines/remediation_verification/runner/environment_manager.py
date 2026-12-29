@@ -4,12 +4,14 @@ import os
 import logging
 import re
 import shutil
+import signal
 import subprocess
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
+VERIFICATION_COMMAND_TIMEOUT_SECONDS = 30 * 60
 
 class EnvironmentManager:
     @staticmethod
@@ -140,14 +142,7 @@ class EnvironmentManager:
         """Execute a verification command and return its result."""
         if isinstance(command, str) or not command:
             raise ValueError("Provide command arguments as a list")
-        if timeout is None:
-            raw_timeout = os.environ.get("SECURITY_REMEDIATION_COMMAND_TIMEOUT", "300")
-            try:
-                timeout = int(raw_timeout)
-                if timeout <= 0:
-                    raise ValueError
-            except ValueError as error:
-                raise ValueError("SECURITY_REMEDIATION_COMMAND_TIMEOUT must be a positive number of seconds") from error
+        timeout = VERIFICATION_COMMAND_TIMEOUT_SECONDS if timeout is None else min(timeout, VERIFICATION_COMMAND_TIMEOUT_SECONDS)
         return self._run(["exec", *self.tools, "--", *command], timeout)
 
     def execute_at(self, command: Sequence[str], cwd: str | Path,
@@ -159,14 +154,7 @@ class EnvironmentManager:
             raise ValueError("Command directory must be inside the verification workspace")
         if isinstance(command, str) or not command:
             raise ValueError("Provide command arguments as a list")
-        if timeout is None:
-            raw_timeout = os.environ.get("SECURITY_REMEDIATION_COMMAND_TIMEOUT", "300")
-            try:
-                timeout = int(raw_timeout)
-                if timeout <= 0:
-                    raise ValueError
-            except ValueError as error:
-                raise ValueError("SECURITY_REMEDIATION_COMMAND_TIMEOUT must be a positive number of seconds") from error
+        timeout = VERIFICATION_COMMAND_TIMEOUT_SECONDS if timeout is None else min(timeout, VERIFICATION_COMMAND_TIMEOUT_SECONDS)
         return self._run(["exec", *self.tools, "--", *command], timeout,
                          cwd=target, extra_env=extra_env)
 
@@ -174,13 +162,38 @@ class EnvironmentManager:
         self, arguments: list[str], timeout: int, *, check: bool = False,
         cwd: Path | None = None, extra_env: Mapping[str, str] | None = None,
     ) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [self.mise, *arguments],
-            cwd=cwd or self.workspace,
-            env={**self.env, **(extra_env or {})},
-            capture_output=True,
-            text=True,
-            timeout=self._bounded(timeout, arguments),
-            check=check,
-            stdin=subprocess.DEVNULL,
+        command = [self.mise, *arguments]
+        timeout = self._bounded(timeout, arguments)
+        started = time.monotonic()
+        process = subprocess.Popen(
+            command, cwd=cwd or self.workspace, env={**self.env, **(extra_env or {})},
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL,
+            start_new_session=os.name != "nt",
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
         )
+        while True:
+            remaining = timeout - (time.monotonic() - started)
+            try:
+                stdout, stderr = process.communicate(timeout=max(0, min(60, remaining)))
+                break
+            except subprocess.TimeoutExpired:
+                if remaining <= 60:
+                    if os.name == "nt":
+                        try:
+                            subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+                        except OSError:
+                            process.kill()
+                    else:
+                        try:
+                            os.killpg(process.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                    stdout, stderr = process.communicate()
+                    raise subprocess.TimeoutExpired(command, timeout, output=stdout, stderr=stderr)
+                logger.info("Verification command still running: elapsed=%.0fs limit=%.0fs",
+                            time.monotonic() - started, timeout)
+        result = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+        if check:
+            result.check_returncode()
+        return result

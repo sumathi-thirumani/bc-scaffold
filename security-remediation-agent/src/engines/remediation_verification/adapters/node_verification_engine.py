@@ -44,7 +44,7 @@ class NodeVerificationEngine(PhaseVerificationEngine):
         return _classify_update(current, candidate)
 
     def snapshot_retry_state(self, environment):
-        manifest = environment.workspace / "package.json"
+        manifest = environment.workspace / getattr(self, "manifest_relative_path", "package.json")
         locks = [environment.workspace / name for name in self.lockfile_names]
         return manifest, manifest.read_bytes(), {path: path.read_bytes() if path.exists() else None for path in locks}
 
@@ -77,10 +77,13 @@ class NodeVerificationEngine(PhaseVerificationEngine):
     def record_candidate_evidence(self, result, version, evidence):
         """Allow derived engines to attach their candidate evidence."""
 
+    def candidate_success_note(self, outcome):
+        return self.success_note
+
     def _verify_phase_base(self, bundles, environment, verification_command, phase, accepted):
         """Resolve the first-ranked candidates in one phase as a set."""
         results, selected = [], {}
-        manifest = environment.workspace / "package.json"
+        manifest = environment.workspace / getattr(self, "manifest_relative_path", "package.json")
         original_manifest = manifest.read_bytes()
         data = json.loads(original_manifest)
         declarations_by_name = {}
@@ -190,7 +193,7 @@ class NodeVerificationEngine(PhaseVerificationEngine):
                 result.verification_reason = None if success else classify_failure(message)
                 if success:
                     accepted[result.package.casefold()] = selected[result.package.casefold()]
-                    result.verification_notes = self.success_note
+                    result.verification_notes = self.candidate_success_note(outcome)
                 else:
                     result.verification_notes = message
         return results

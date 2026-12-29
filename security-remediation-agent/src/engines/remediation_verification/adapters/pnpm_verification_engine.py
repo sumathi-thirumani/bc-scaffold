@@ -29,7 +29,7 @@ class PnpmVerificationEngine(YarnVerificationEngine):
 
     async def prepare(self, *, manifest, entries, repo, ref, manifest_tool, runner_context):
         versions = {item.version_detected for item in (runner_context or [])
-                    if item.ecosystem.lower() in {"npm", "npm_and_yarn", "yarn", "pnpm", "node", "nodejs"}
+                    if item.ecosystem.lower() in {"npm", "npm_and_yarn", "node", "nodejs"}
                     and item.version_detected}
         if len(versions) != 1 or not re.fullmatch(r"\d+(?:\.\d+){0,2}", next(iter(versions), "")):
             raise ValueError("pnpm verification requires exactly one numeric project Node version")
@@ -70,14 +70,14 @@ class PnpmVerificationEngine(YarnVerificationEngine):
         data["packageManager"] = f"pnpm@{self.pnpm_version}"
         files = {"package.json": json.dumps(data)}
         files["yarn.lock" if self.import_yarn else "pnpm-lock.yaml"] = yarn_lock or pnpm_lock
-        return {"tools": [f"node@{node_version}"], "additional_tools": ["node@20"],
+        return {"tools": [f"node@{node_version}"], "additional_tools": [],
                 "command": ["corepack", "pnpm", "install", "--lockfile-only", "--ignore-scripts",
                             "--no-frozen-lockfile", "--strict-peer-dependencies"],
                 "env": {"COREPACK_ENABLE_AUTO_PIN": "0"}, "files": files,
                 "bundles": rank_entries(entries)}
 
     def verify_baseline(self, environment, prepared):
-        prefix = [environment.mise, "exec", "node@20", "--", "corepack", "pnpm"]
+        prefix = ["corepack", "pnpm"]
         command = [*prefix, *prepared["command"][2:]]
         if self.import_yarn:
             try:

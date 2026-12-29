@@ -14,7 +14,6 @@ from ...models.security_package_triage import PackageUpgradeRecommendation, Secu
 from ...tools.ecosystem_manifest_tool import ManifestTool
 from ...utils.subprocess_env import minimal_subprocess_env
 from .update_triage import add_update_triage
-from ..remediation_verification.runner.environment_manager import EnvironmentManager
 
 logger = logging.getLogger(__name__)
 MAX_LOGGED_OUTPUT_CHARS = 2000
@@ -153,16 +152,15 @@ class NpmCompatibleVersionReviewer:
     def _run_npm_check_updates(
         package_text: str,
         package_names: set[str] | None = None,
-        node_version: str | None = None,
     ) -> NpmCheckUpdatesResult:
         npx = shutil.which("npx") or shutil.which("npx.cmd")
-        if npx is None and not node_version:
+        if npx is None:
             raise RuntimeError("npx is required for npm package review")
         with tempfile.TemporaryDirectory(prefix="npm_check_updates_") as tmp:
             package_path = Path(tmp, "package.json")
             package_path.write_text(package_text, encoding="utf-8")
             command = [
-                    "npx" if node_version else npx,
+                    npx,
                     "--yes",
                     f"npm-check-updates@{NCU_VERSION}",
                     "--target",
@@ -174,11 +172,7 @@ class NpmCompatibleVersionReviewer:
                     "-u",
                     *(["--filter", ",".join(sorted(package_names))] if package_names else []),
                 ]
-            environment = EnvironmentManager.for_runtime(tmp, "node", node_version)
-            if environment:
-                result = environment.execute(command)
-            else:
-                result = subprocess.run(
+            result = subprocess.run(
                 command,
                 cwd=tmp,
                 capture_output=True,
@@ -187,7 +181,7 @@ class NpmCompatibleVersionReviewer:
                 errors="replace",
                 timeout=300,
                 env=minimal_subprocess_env({"NO_COLOR": "1"}),
-                )
+            )
             updated_package_text = package_path.read_text(encoding="utf-8")
             return NpmCheckUpdatesResult(
                 process=result,
