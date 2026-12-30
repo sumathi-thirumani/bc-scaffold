@@ -78,7 +78,7 @@ class UpgradeTargetBuilder:
                         for c in recommendation.qualifying_upgrade_versions:
                             if c.verification_status == "FAILED" and c.verification_message:
                                 by_message.setdefault(c.verification_message, []).append(c.version)
-                        if not by_message or not all(message.startswith(ENVIRONMENT_MESSAGES) for message in by_message):
+                        if by_message and not all(message.startswith(ENVIRONMENT_MESSAGES) for message in by_message):
                             group["real_failure"] = True
                         failures = [f"{versions[0]}: {message}" if len(versions) == 1
                                     else f"{versions[0]} to {versions[-1]}: {message}"

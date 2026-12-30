@@ -273,7 +273,8 @@ class ResolverVerificationEngine(PhaseVerificationEngine):
                     "passed" if success else "failed", time.monotonic() - started)
         for name, (version, package_results, _) in selected.items():
             for result in package_results:
-                result.verification_result = VerificationOutcome.VERIFIED if success else VerificationOutcome.FAILED
+                result.verification_result = (VerificationOutcome.VERIFIED if success else
+                    VerificationOutcome.NOT_VERIFIED if message.startswith("timeout:") else VerificationOutcome.FAILED)
                 result.verified_version = version if success else None
                 result.verification_reason = reason
                 result.verification_notes = message

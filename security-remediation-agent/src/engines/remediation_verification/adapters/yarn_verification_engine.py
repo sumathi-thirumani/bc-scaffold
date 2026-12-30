@@ -5,6 +5,7 @@ import asyncio
 import fnmatch
 import logging
 import re
+import shutil
 import time
 from pathlib import PurePosixPath
 from subprocess import TimeoutExpired
@@ -34,14 +35,18 @@ def _workspace_member(path, patterns):
         return bool(remaining and fnmatch.fnmatchcase(remaining[0], pattern[0]) and matches(pattern[1:], remaining[1:]))
 
     included = False
+    excluded = False
     for raw in patterns:
         negative = raw.startswith("!")
         pattern = raw[1:] if negative else raw
         if any(char in pattern for char in "{}()") or pattern.startswith("/"):
             raise ValueError(f"Unsupported Yarn workspace pattern: {raw}")
         if matches(tuple(part for part in PurePosixPath(pattern).parts if part != "."), parts):
-            included = not negative
-    return included
+            if negative:
+                excluded = True
+            else:
+                included = True
+    return included and not excluded
 
 class YarnVerificationEngine(NodeVerificationEngine):
     """Resolve ranked upgrades using Yarn's lockfile or installed package tree."""
@@ -204,8 +209,11 @@ class YarnVerificationEngine(NodeVerificationEngine):
         if not lock_content:
             raise ValueError(f"Yarn verification requires yarn.lock: {lock_path}")
         root_data = json.loads(staged["package.json"])
+        self.workspace_manifest_directories = tuple({PurePosixPath(path).parent for path in staged})
         content, additional_tools, source_note = self.prepare_source(root_data, staged["package.json"], lock_content)
         staged["package.json"] = content
+        logger.info("Yarn verification runtimes: node=%s yarn=%s workspace=%s",
+                    node_version, self.yarn_version, root.as_posix())
         self.berry = isinstance(self, YarnBerryVerificationEngine)
         command = (["corepack", "yarn", "install", "--mode=update-lockfile", "--json"] if self.berry
                    else ["yarn", "install", "--ignore-scripts", "--non-interactive", "--json"])
@@ -229,9 +237,10 @@ class YarnVerificationEngine(NodeVerificationEngine):
         if not self.berry:
             tool_dir = environment.workspace / ".verification-tools"
             try:
-                install = environment.execute(["npm", "install", "--prefix", str(tool_dir), "--no-save",
+                tool_dir.mkdir(parents=True, exist_ok=True)
+                install = environment.execute_at(["npm", "install", "--prefix", str(tool_dir), "--no-save",
                     "--ignore-scripts", "--no-audit", "--no-fund", "--no-package-lock",
-                    f"yarn@{self.yarn_version}"], timeout=600)
+                    f"yarn@{self.yarn_version}"], tool_dir, timeout=600)
                 if install.returncode:
                     return {"baseline": {"status": "execution_error", "exit_code": install.returncode,
                         "stdout": "", "stderr": redact_diagnostic(install.stderr or install.stdout or "Yarn provisioning failed")},
@@ -271,8 +280,26 @@ class YarnVerificationEngine(NodeVerificationEngine):
         if not warnings:
             return self.success_note
         for warning in sorted(warnings):
-            logger.warning("New Yarn candidate peer warning: %s", warning)
-        return f"{self.success_note} New peer warnings: {'; '.join(sorted(warnings))}"
+            logger.warning("Yarn candidate peer warning absent from baseline: %s", warning)
+        return f"{self.success_note} Peer warnings not present in the baseline: {'; '.join(sorted(warnings))}"
+
+    def _clear_classic_installs(self, root):
+        if self.berry:
+            return
+        for directory in self.workspace_manifest_directories:
+            path = root / str(directory) / "node_modules"
+            if path.is_symlink():
+                path.unlink()
+            elif path.is_dir():
+                shutil.rmtree(path)
+
+    def after_failed_resolution(self, environment):
+        self._clear_classic_installs(environment.workspace)
+
+    def restore_retry_state(self, state):
+        super().restore_retry_state(state)
+        _, _, locks = state
+        self._clear_classic_installs(next(iter(locks)).parent)
 
     def prepare_source(self, data, content, lock_content):
         raise NotImplementedError("Select a Yarn Classic or Yarn Berry engine")

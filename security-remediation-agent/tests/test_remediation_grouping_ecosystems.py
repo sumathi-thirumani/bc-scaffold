@@ -214,5 +214,5 @@ def test_llm_conflicting_targets_and_failure_fall_back():
     split = _plan(_Recommender([{"name": "a", "packages": ["react"]}, {"name": "b", "packages": ["left-pad"]}]))
     assert {b.groupName for b in split.remediation_plan_bundles} == {"a", "b"}
     failed = _plan(_Recommender(error=RuntimeError("ollama down")))
-    assert [b.groupName for b in failed.remediation_plan_bundles] == ["npm/minor"]
-    assert [b.groupName for b in _plan(None).remediation_plan_bundles] == ["npm/minor"]
+    assert [b.groupName for b in failed.remediation_plan_bundles] == ["npm/dependencies/lodash"]
+    assert [b.groupName for b in _plan(None).remediation_plan_bundles] == ["npm/dependencies/lodash"]

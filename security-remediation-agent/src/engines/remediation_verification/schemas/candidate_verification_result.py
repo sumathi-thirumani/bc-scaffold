@@ -11,6 +11,7 @@ class VerificationOutcome(str, Enum):
     VERIFIED = "verified"
     PARTIAL = "partial"
     FAILED = "failed"
+    NOT_VERIFIED = "not_verified"
     NOT_ATTEMPTED = "not_attempted"
 
 class VerificationReason(str, Enum):

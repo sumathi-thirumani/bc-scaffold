@@ -1,121 +1,60 @@
 import asyncio
-import json
-from types import SimpleNamespace as NS
-
-import pytest
 
 from src.agents.remediation_verification_agent import RemediationVerificationAgent
-from src.models.security_package_triage import SecurityPackageTriage
-from src.engines.remediation_verification import npm_verification_engine as npm
-from src.engines.remediation_verification.verification_engine import ManifestFile
+from types import SimpleNamespace
+
+from src.engines.remediation_verification.manifest_snapshot import collect_manifest_file
 from src.engines.remediation_verification.verification_engine_factory import VerificationEngineFactory
+from src.models.security_package_triage import PackageUpgradeRecommendation, SecurityPackageTriage
 
 
-def rec(name='example'):
-    return NS(package=name, default_compatible_version='2.0.0',
-              qualifying_upgrade_versions=[NS(version='2.0.0', isVerified=False,
-                                             verification_status=None, verification_message=None)])
+def _triage():
+    recommendation = PackageUpgradeRecommendation(
+        package="shared", from_version="1.0.0", qualifying_upgrade_versions=["1.2.0"]
+    )
+    return SecurityPackageTriage(
+        package="leaf", ecosystem="npm", istransitive=True, manifest_path="package.json",
+        vulnerability_version_range="<1.2.0", vulnerability_fixed_version="1.2.0",
+        package_upgrade_recommendations=[recommendation],
+    )
 
 
-def triage_for(*recommendations):
-    return SecurityPackageTriage(package='child', vulnerability_version_range='', vulnerability_fixed_version='',
-                                 ecosystem='npm', manifest_path='web/package.json',
-                                 package_upgrade_recommendations=list(recommendations))
+def test_agent_records_shared_baseline_note_once():
+    triage = _triage()
+    recommendation = triage.package_upgrade_recommendations[0]
+    entries = [(SimpleNamespace(severity="high"), triage, recommendation)] * 2
+    RemediationVerificationAgent._publish(
+        entries, {"baseline": {"status": "failed", "stderr": "existing conflict"}})
+    assert triage.notes.count("existing conflict") == 1
 
 
-@pytest.mark.parametrize('configured,strict_fails,expected', [
-    (False, False, [True, True]),
-    (False, True, [True, True]),
-    (True, False, [True, True]),
-])
-def test_baseline_and_pins_share_peer_policy(monkeypatch, configured, strict_fails, expected):
-    calls = []
-    def resolve(args, cwd):
-        legacy = '--legacy-peer-deps' in args
-        data = json.loads((cwd / 'package.json').read_text())
-        calls.append((legacy, data['dependencies']['example']))
-        if strict_fails and not legacy:
-            raise ValueError('ERESOLVE existing peer conflict')
-        (cwd / 'package-lock.json').write_text(json.dumps({
-            'lockfileVersion': 3, 'packages': {'node_modules/example': {'version': data['dependencies']['example']}}}))
-    monkeypatch.setattr(npm, 'run', resolve)
-    manifest = ManifestFile('web/package.json', '{"dependencies":{"example":"1.0.0"}}', legacy_peer_deps=configured)
-    recommendation = rec()
-    results = npm.NpmVerificationEngine().verify(manifest, [recommendation], ['2.0.0'])
-    assert results == [['2.0.0']]
-    assert [legacy for legacy, _ in calls] == expected
-    assert calls[0][1] == '1.0.0'
-    assert calls[-1][1] == '2.0.0'
-    assert recommendation.qualifying_upgrade_versions[0].isVerified
-    assert 'peer compatibility was not checked' in manifest.verification_note
+def test_shared_baseline_note_is_available_on_each_package():
+    first, second = _triage(), _triage()
+    bundle = SimpleNamespace(severity="high")
+    entries = [(bundle, triage, triage.package_upgrade_recommendations[0])
+               for triage in (first, second)]
+    RemediationVerificationAgent._publish(
+        entries, {"baseline": {"status": "timeout", "stderr": "baseline timed out"}})
+    assert "baseline timed out" in first.notes
+    assert "baseline timed out" in second.notes
 
 
-def test_failed_baseline_skips_all_candidates(monkeypatch):
-    calls = []
-    def fail(args, cwd):
-        calls.append(args)
-        raise ValueError('ERESOLVE baseline broken')
-    monkeypatch.setattr(npm, 'run', fail)
-    manifest = ManifestFile('package.json', '{"dependencies":{"example":"1.0.0"}}')
-    recommendations = [rec() for _ in range(98)]
-    assert VerificationEngineFactory().verify('npm', manifest, recommendations) == [[]] * 98
-    assert len(calls) == 1
-    assert manifest.baseline_failed
-    assert all(not r.qualifying_upgrade_versions[0].isVerified for r in recommendations)
-
-
-def test_manifest_shared_across_bundles_has_one_failure_note(monkeypatch):
-    calls = []
-    class Factory:
-        def verify(self, ecosystem, manifest, recommendations, compatible_versions, runner_context):
-            calls.append(len(recommendations))
-            manifest.baseline_failed = True
-            manifest.verification_note = 'Baseline resolution failed for web/package.json'
-            return [[] for _ in recommendations]
-    agent = RemediationVerificationAgent(manifest_tool=NS(), engine_factory=Factory())
-    async def manifest(*args):
-        return ManifestFile('web/package.json', '{}')
-    monkeypatch.setattr(agent, '_manifest_file', manifest)
-    triages = [triage_for(rec(name)) for name in ['a', 'b']]
-    plan = NS(remediation_plan_bundles=[NS(packages=[t]) for t in triages])
-    asyncio.run(agent.verify(plan, {'owner': 'o', 'name': 'r'}))
-    assert calls == [2]
-    assert sum('Baseline resolution failed' in t.notes for t in triages) == 1
-
-
-def test_project_npmrc_overrides_root_setting():
+def test_npm_aliases_use_same_adapter():
     class Tool:
-        async def get(self, owner, name, path, ref):
-            return {'web/package.json': '{}', '.npmrc': 'legacy-peer-deps=false',
-                    'web/.npmrc': 'legacy-peer-deps=true\n//registry/:_authToken=unused'}.get(path)
-    manifest = asyncio.run(RemediationVerificationAgent(manifest_tool=Tool())._manifest_file('o', 'r', 'main', 'npm', 'web/package.json'))
-    assert manifest.legacy_peer_deps is True
-    assert 'unused' not in repr(manifest)
+        async def get(self, owner, name, path, branch):
+            return '{"dependencies": {}}' if path == "package.json" else None
+
+    for ecosystem in ("npm", "npm_and_yarn"):
+        engine = asyncio.run(VerificationEngineFactory().create(
+            ecosystem, manifest="package.json", entries=[], repo={}, ref="main", manifest_tool=Tool()))
+        assert type(engine).__name__ == "NpmVerificationEngine"
 
 
-def test_non_peer_baseline_failure_does_not_retry_legacy(monkeypatch):
-    calls = []
-    def fail(args, cwd):
-        calls.append(args)
-        raise ValueError('registry unavailable')
-    monkeypatch.setattr(npm, 'run', fail)
-    manifest = ManifestFile('package.json', '{}')
-    recommendation = rec()
-    assert VerificationEngineFactory().verify('npm', manifest, [recommendation]) == [[]]
-    assert len(calls) == 1
-    assert 'see manifest note' in recommendation.qualifying_upgrade_versions[0].verification_message
+def test_workspace_lock_collection_prefers_yarn_when_declared():
+    class Tool:
+        async def get(self, owner, name, path, branch):
+            return {"package.json": '{"packageManager":"yarn@1.22.22"}',
+                    "package-lock.json": "{}", "yarn.lock": "# yarn lockfile v1"}.get(path)
 
-
-def test_ecosystem_filter_keeps_code_scanning_and_selected_alerts():
-    from src.models.security_findings import SecurityFindings
-    from src.orchestrator.security_orchestrator import SecurityOrchestrator
-    orchestrator = object.__new__(SecurityOrchestrator)
-    orchestrator.ecosystems = frozenset({'npm'})
-    selected, excluded, code = NS(ecosystem='NPM'), NS(ecosystem='pip'), object()
-    findings = SecurityFindings([selected, excluded], [code])
-    filtered = orchestrator._filter_ecosystems(findings)
-    assert filtered.dependabot_alerts == [selected]
-    assert filtered.codescanning_alerts == [code]
-    assert findings.dependabot_alerts == [selected, excluded]
-    orchestrator.ecosystems = None
-    assert orchestrator._filter_ecosystems(findings) is findings
+    manifest = asyncio.run(collect_manifest_file(Tool(), "owner", "repo", "main", "npm", "package.json"))
+    assert manifest.lock_path == "yarn.lock"

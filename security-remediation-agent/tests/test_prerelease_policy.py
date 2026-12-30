@@ -3,7 +3,8 @@ from unittest.mock import AsyncMock
 from src.agents.remediation_artifact_agent import RemediationArtifactAgent
 from src.agents.remediation_planner_agent import RemediationPlannerAgent
 from src.engines.grouping import UpgradeTargetBuilder
-from src.engines.remediation_verification.verification_engine import ManifestFile, VerificationEngine
+from src.engines.remediation_verification.adapters.resolver_verification_engine import DotNetCandidateVerificationEngine
+from src.engines.remediation_verification.schemas.ranked_package import RankedPackage, VerificationBundle
 from src.models.plan_export import export_plan
 from src.models.remediation_plan import RemediationPlan, RemediationPackageBundle
 from src.models.security_package_triage import PackageUpgradeRecommendation, SecurityPackageTriage
@@ -24,11 +25,14 @@ def test_prerelease_fallback_flows_through_verification_and_rules_automatically(
     assert rec.highest_stable_version == ""
     assert not PackageUpgradeRecommendation(package="Parent", from_version="1.0.0",
         qualifying_upgrade_versions=["1.1.0-beta"]).qualifying_upgrade_versions
-    class Resolver(VerificationEngine):
-        normalize_name = staticmethod(str.casefold)
-        def run_resolver(self, snapshot, project, targets):
-            assert next(iter(targets.values())) == {"parent": "1.1.0-beta"}
-    assert Resolver().verify(ManifestFile("project.csproj", "<Project/>"), [rec]) == [["1.1.0-beta"]]
+    engine = DotNetCandidateVerificationEngine("nuget")
+    engine.success_note = "resolved"
+    def resolve(environment, pins, *, candidate=False):
+        assert pins == {"parent": "1.1.0-beta"}
+    engine._resolve = resolve
+    bundle = VerificationBundle("group", "high", 3, [
+        RankedPackage(1, "Parent", ["1.1.0-beta"], ["1.1.0-beta"], "1.0.0-alpha")])
+    assert engine.verify([bundle], object(), [])[0].verified_version == "1.1.0-beta"
     triage = SecurityPackageTriage(package="Child", ecosystem="nuget", istransitive=True,
         manifest_path="project.csproj", vulnerability_version_range="<2", vulnerability_fixed_version="2",
         package_upgrade_recommendations=[rec], verified_versions={"Parent": "1.1.0-beta"})

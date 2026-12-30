@@ -4,22 +4,21 @@ import subprocess
 import time
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from typing import Any, Protocol
 
 VERIFICATION_DEADLINE = ContextVar("verification_deadline", default=None)
 
 
 class UnsupportedVerification(ValueError):
     """The available inputs, runtime or remaining budget cannot support verification."""
-    pass
 
 
 class VerificationTimeout(UnsupportedVerification):
     """The manifest's verification budget ran out."""
-    pass
 
 
 class ResolutionConflict(ValueError):
-    """The resolver ran but did not honour these (normalized) package pins."""
+    """The resolver ran but did not honour these package pins."""
 
     def __init__(self, packages, message):
         super().__init__(message)
@@ -28,11 +27,8 @@ class ResolutionConflict(ValueError):
 
 @dataclass
 class ManifestFile:
-    """Carry original manifest/lockfile text and manifest-level verification diagnostics.
+    """Carry repository manifest and support files and verification diagnostics."""
 
-    Core idea: retain repository paths separately from temporary resolver outputs.
-    Peer policy and baseline notes accompany the manifest so failures are reported
-    once rather than repeated for every recommendation."""
     path: str
     content: str
     lock_path: str | None = None
@@ -66,7 +62,6 @@ def run(args, cwd, extra_env=None):
         )
 
 
-from typing import Any, Protocol
 
 
 class VerificationEngine(Protocol):

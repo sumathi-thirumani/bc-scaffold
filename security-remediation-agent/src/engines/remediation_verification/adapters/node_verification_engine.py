@@ -80,6 +80,9 @@ class NodeVerificationEngine(PhaseVerificationEngine):
     def candidate_success_note(self, outcome):
         return self.success_note
 
+    def after_failed_resolution(self, environment):
+        """Allow engines to clean up files changed by a failed resolution."""
+
     def _verify_phase_base(self, bundles, environment, verification_command, phase, accepted):
         """Resolve the first-ranked candidates in one phase as a set."""
         results, selected = [], {}
@@ -186,14 +189,17 @@ class NodeVerificationEngine(PhaseVerificationEngine):
                     path.unlink(missing_ok=True)
                 else:
                     path.write_bytes(content)
+            self.after_failed_resolution(environment)
+        success_note = self.candidate_success_note(outcome) if success else None
         for version, package_results, _ in selected.values():
             for result in package_results:
-                result.verification_result = VerificationOutcome.VERIFIED if success else VerificationOutcome.FAILED
+                result.verification_result = (VerificationOutcome.VERIFIED if success else
+                    VerificationOutcome.NOT_VERIFIED if message.startswith("timeout:") else VerificationOutcome.FAILED)
                 result.verified_version = version if success else None
                 result.verification_reason = None if success else classify_failure(message)
                 if success:
                     accepted[result.package.casefold()] = selected[result.package.casefold()]
-                    result.verification_notes = self.candidate_success_note(outcome)
+                    result.verification_notes = success_note
                 else:
                     result.verification_notes = message
         return results

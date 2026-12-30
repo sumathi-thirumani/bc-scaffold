@@ -12,23 +12,23 @@ def _run(monkeypatch, routes, ref=None):
     real = httpx.AsyncClient
 
     def handler(request):
-        suffix = request.url.path.split("/repos/sumathi-thirumani/unified-scheduling")[1].lstrip("/")
+        suffix = request.url.path.split("/repos/example-org/example-repo")[1].lstrip("/")
         status, body = routes[suffix]
         return httpx.Response(status, json=body)
 
     monkeypatch.setattr(tool.httpx, "AsyncClient",
                         lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
-    return asyncio.run(tool.get_repository_context("sumathi-thirumani", "unified-scheduling", ref))
+    return asyncio.run(tool.get_repository_context("example-org", "example-repo", ref))
 
 
-REPO = {"name": "unified-scheduling", "owner": {"login": "sumathi-thirumani"},
+REPO = {"name": "example-repo", "owner": {"login": "example-org"},
         "private": True, "default_branch": "develop", "description": "d"}
 
 
 def test_enabled_features_and_metadata(monkeypatch):
     ctx = _run(monkeypatch, {"": (200, REPO), "vulnerability-alerts": (204, None),
                              "code-scanning/alerts": (200, [])})
-    assert (ctx.owner, ctx.repo, ctx.ref, ctx.isPrivate) == ("sumathi-thirumani", "unified-scheduling", "develop", True)
+    assert (ctx.owner, ctx.repo, ctx.ref, ctx.isPrivate) == ("example-org", "example-repo", "develop", True)
     assert ctx.dependabotEnabled is True and ctx.codeScanningEnabled is True
 
 

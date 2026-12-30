@@ -13,6 +13,12 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 VERIFICATION_COMMAND_TIMEOUT_SECONDS = 30 * 60
 
+
+def deadline_expired(environment) -> bool:
+    deadline = getattr(environment, "deadline", None)
+    return deadline is not None and time.monotonic() >= deadline
+
+
 class EnvironmentManager:
     @staticmethod
     def runtime_version(repo, ecosystem):
@@ -182,6 +188,8 @@ class EnvironmentManager:
                         try:
                             subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+                            if process.poll() is None:
+                                process.kill()
                         except OSError:
                             process.kill()
                     else:
@@ -191,7 +199,7 @@ class EnvironmentManager:
                             pass
                     stdout, stderr = process.communicate()
                     raise subprocess.TimeoutExpired(command, timeout, output=stdout, stderr=stderr)
-                logger.info("Verification command still running: elapsed=%.0fs limit=%.0fs",
+                logger.info("Tool command still running: elapsed=%.0fs limit=%.0fs",
                             time.monotonic() - started, timeout)
         result = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
         if check:

@@ -2,7 +2,10 @@
 
 import asyncio
 import logging
+import math
 import os
+import time
+from contextlib import suppress
 from dataclasses import replace
 from subprocess import CalledProcessError, TimeoutExpired
 
@@ -10,6 +13,7 @@ from .environment_manager import EnvironmentManager
 from .diagnostics import redact_diagnostic as _redact_diagnostic
 from .schemas.verifier_output import as_text
 from .workspace_manager import WorkspaceManager
+from ..adapters.candidate_selection import rank_entries
 from ..schemas.candidate_verification_result import CandidateVerificationResult, VerificationOutcome, VerificationReason
 
 logger = logging.getLogger(__name__)
@@ -33,17 +37,28 @@ def _expand_results(bundles, results):
             for result in results for number in numbers.get(result.number, [result.number])]
 
 
-def _manifest_budget() -> float | None:
-    """Total seconds one manifest may spend on baseline and candidate verification."""
-    raw = os.environ.get("SECURITY_REMEDIATION_MANIFEST_TIMEOUT", "").strip()
+def _timeout_setting(name: str, default: float | None = None) -> float | None:
+    raw = os.environ.get(name, "").strip()
     if not raw:
-        return None
+        return default
     try:
         budget = float(raw)
-        if budget <= 0:
+        if not math.isfinite(budget) or budget <= 0:
             raise ValueError
     except ValueError as error:
-        raise ValueError("SECURITY_REMEDIATION_MANIFEST_TIMEOUT must be a positive number of seconds") from error
+        raise ValueError(f"{name} must be a finite positive number of seconds") from error
+    return budget
+
+
+def verification_budget() -> float:
+    budget = _timeout_setting("SECURITY_REMEDIATION_VERIFICATION_TIMEOUT", 1800.0)
+    assert budget is not None
+    return budget
+
+
+def _manifest_budget() -> float:
+    budget = _timeout_setting("SECURITY_REMEDIATION_MANIFEST_TIMEOUT", 900.0)
+    assert budget is not None
     return budget
 
 
@@ -51,28 +66,59 @@ class VerificationExecutor:
     def __init__(self, engine_factory):
         self.engine_factory = engine_factory
 
-    async def execute(self, *, ecosystem, manifest, entries, repo, ref, manifest_tool, runner_context) -> dict:
+    async def execute(self, *, ecosystem, manifest, entries, repo, ref, manifest_tool, runner_context,
+                      deadline: float | None = None) -> dict:
         """Select the engine, prepare its inputs, then execute in a worker thread."""
+        now = time.monotonic()
+        deadline = deadline if deadline is not None else now + verification_budget()
+        deadline = min(deadline, now + _manifest_budget())
         logger.info("Verification executor starting: ecosystem=%s manifest=%s recommendations=%d",
                     ecosystem, manifest, len(entries))
-        engine = await self.engine_factory.create(ecosystem, manifest=manifest, entries=entries,
-                                                  repo=repo, ref=ref, manifest_tool=manifest_tool)
-        logger.info("Verification executor selected engine: %s", type(engine).__name__)
-        prepared = await engine.prepare(manifest=manifest, entries=entries, repo=repo, ref=ref,
-                                        manifest_tool=manifest_tool, runner_context=runner_context)
+
+        async def prepare():
+            engine = await self.engine_factory.create(ecosystem, manifest=manifest, entries=entries,
+                                                      repo=repo, ref=ref, manifest_tool=manifest_tool)
+            logger.info("Verification executor selected engine: %s", type(engine).__name__)
+            prepared = await engine.prepare(manifest=manifest, entries=entries, repo=repo, ref=ref,
+                                            manifest_tool=manifest_tool, runner_context=runner_context)
+            return engine, prepared
+
+        task = asyncio.create_task(prepare())
+        try:
+            done, _ = await asyncio.wait({task}, timeout=max(0.0, deadline - time.monotonic()))
+        except BaseException:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+            raise
+        if not done:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+            message = "Verification timed out during manifest preparation."
+            logger.warning("%s manifest=%s", message, manifest)
+            return {"error": message, "candidate_results": _unattempted(
+                rank_entries(entries), VerificationReason.EXECUTION_ERROR, message)}
+        engine, prepared = task.result()
         for bundle in prepared["bundles"]:
             logger.info("Ranked verification bundle: group=%s severity=%s rank=%s",
                         bundle.group, bundle.severity, bundle.severity_number)
             for package in bundle.ranked_packages:
                 logger.info("Ranked package: number=%s package=%s current=%s versions=%s",
                             package.number, package.package, package.current_version, package.versions)
-        return await asyncio.to_thread(self._execute_prepared, engine, prepared)
+        return await asyncio.to_thread(self._execute_prepared, engine, prepared, deadline)
 
     @staticmethod
-    def _execute_prepared(engine, prepared):
+    def _execute_prepared(engine, prepared, deadline: float | None = None):
         bundles = prepared["bundles"]
+        if deadline is None:
+            deadline = time.monotonic() + verification_budget()
         with WorkspaceManager() as workspace:
             for name, content in prepared["files"].items():
+                if time.monotonic() >= deadline:
+                    message = "Verification timed out while staging manifest files."
+                    return {"error": message, "candidate_results": _unattempted(
+                        bundles, VerificationReason.EXECUTION_ERROR, message)}
                 target = (workspace / name).resolve()
                 if not target.is_relative_to(workspace.resolve()):
                     raise ValueError("Verification input escapes the temporary workspace")
@@ -86,6 +132,7 @@ class VerificationExecutor:
                     workspace=workspace,
                     env=prepared.get("env"),
                 )
+                environment.set_deadline(max(0.0, deadline - time.monotonic()))
                 environment.provision(additional_tools=prepared.get("additional_tools", ()))
             except (CalledProcessError, TimeoutExpired, OSError, RuntimeError) as error:
                 logger.warning("Verification environment provisioning failed: %s", type(error).__name__)
@@ -105,9 +152,6 @@ class VerificationExecutor:
                     "stderr": as_text(getattr(error, "stderr", None)) or str(error),
                 }}
 
-            budget = _manifest_budget()
-            if budget is not None:
-                environment.set_deadline(budget)
             baseline_output = engine.verify_baseline(environment, prepared)
             result = baseline_output["baseline"]
             logger.info("Baseline verification status: %s", result["status"])

@@ -3,13 +3,15 @@
 import re
 from dataclasses import replace
 
+from ..runner.environment_manager import deadline_expired
 from ..schemas.candidate_verification_result import VerificationOutcome, VerificationReason
 from ..schemas.verification_conflict import summarize
 
 
 def verify_with_retries(self, bundles, environment, verification_command, phase, accepted):
     results = self._verify_phase_base(bundles, environment, verification_command, phase, accepted)
-    failures = [result for result in results if result.verification_result == VerificationOutcome.FAILED]
+    failures = [result for result in results if result.verification_result in
+                (VerificationOutcome.FAILED, VerificationOutcome.NOT_VERIFIED)]
     if not failures:
         for result in results:
             if result.verification_result == VerificationOutcome.VERIFIED:
@@ -48,6 +50,8 @@ def verify_with_retries(self, bundles, environment, verification_command, phase,
         # Retrying the same failed set cannot isolate a conflict.
         parts = list(grouped.values()) if named or len(grouped) > 1 else []
         for part in parts:
+            if deadline_expired(environment):
+                break
             subset = [replace(bundle, ranked_packages=[package]) for bundle, package in part]
             checked = self._verify_phase_base(
                 subset, environment, verification_command, phase, accepted)
@@ -88,11 +92,17 @@ def verify_with_retries(self, bundles, environment, verification_command, phase,
             result.version_attempts = list(previous.version_attempts)
             result.conflicts = list(previous.conflicts)
             continue
-        initial_status = "incompatible_node" if result.conflicts else "failed_in_set"
+        initial_status = ("timeout" if result.verification_result == VerificationOutcome.NOT_VERIFIED else
+                          "incompatible_node" if result.conflicts else "failed_in_set")
         result.version_attempts.append({"version": package.versions[0], "status": initial_status,
                                         "message": result.verification_notes})
         partial_note = None
         for version in package.versions:
+            if deadline_expired(environment):
+                result.verification_result = VerificationOutcome.NOT_VERIFIED
+                result.verification_reason = VerificationReason.EXECUTION_ERROR
+                result.verification_notes = "Verification timed out before candidate retries could finish."
+                break
             if (version == package.versions[0] and
                     (initial_status == "incompatible_node" or
                      (self.normalize_candidate_name(package.package), version) in identified_failures)):
@@ -128,6 +138,7 @@ def verify_with_retries(self, bundles, environment, verification_command, phase,
             result.version_attempts.append({"version": version, "status": "timeout" if timed_out else retry.verification_result.value,
                                             "message": retry.verification_notes})
             if timed_out:
+                result.verification_result = VerificationOutcome.NOT_VERIFIED
                 result.verification_reason = retry.verification_reason
                 result.verification_notes = retry.verification_notes
                 continue
@@ -141,7 +152,7 @@ def verify_with_retries(self, bundles, environment, verification_command, phase,
             result.verification_result = VerificationOutcome.PARTIAL
             result.verification_reason = VerificationReason.INSUFFICIENT_FIX
             result.verification_notes = partial_note
-        if (result.verification_result in (VerificationOutcome.FAILED, VerificationOutcome.PARTIAL)
+        if (result.verification_result in (VerificationOutcome.FAILED, VerificationOutcome.PARTIAL, VerificationOutcome.NOT_VERIFIED)
                 and self.normalize_candidate_name(package.package) not in accepted
                 and package.current_version in package.versions):
             result.version_attempts.append({"version": package.current_version, "status": "existing_declaration_retained"})

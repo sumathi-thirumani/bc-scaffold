@@ -1,6 +1,6 @@
 # Security Remediation Agent
 
-A deterministic Python workflow that reads GitHub security findings, identifies dependency upgrade options, checks compatible candidates, and exports a remediation plan and Renovate rules. The classes named `Agent` coordinate tools and resolvers; the default pipeline does not require an LLM or an OpenAI API key.
+A Python workflow that reads GitHub security findings, identifies dependency upgrade options, checks compatible candidates, and exports a remediation plan and Renovate rules. Results can vary with repository data, registry contents, available tools, and optional LLM settings. The classes named `Agent` coordinate tools and resolvers; the default pipeline does not require an LLM or an OpenAI API key.
 
 ## Architecture
 
@@ -44,8 +44,8 @@ See [Agents and tools](AGENTS_AND_TOOLS.md) for each agent, tool, reviewer, and 
 2. **Collect repository evidence.** Fetch open bot PRs, parse version changes from their titles and bodies, and cache raw manifests and lockfiles. Dependency-review API extraction is available through the PR tool but disabled by default. Raw files are parsed later by the ecosystem resolvers.
 3. **Triage each package.** Group Dependabot alerts by ecosystem, package name, and manifest path. Preserve advisory details and determine a fixed-version target. Use available dependency graphs to identify installed occurrences and the parents that introduce vulnerable transitive packages. Match existing PRs to upgrade targets. Missing relationship evidence leaves findings unresolved; collection can exclude alerts whose manifests are absent from the repository tree.
 4. **Review candidates.** Select an npm, Python, or .NET reviewer before final grouping. Recommendations retain security-fix evidence and collect compatible upgrade candidates. Reviewers can also add optional non-vulnerable updates. Candidate collection and successful verification are separate steps.
-5. **Build bundles.** Apply the repository's supported Renovate grouping rules when a usable configuration is present. Otherwise, group by ecosystem and upgrade type: major, minor, patch, or unknown. Each bundle carries the highest severity among its packages and retains the original triage evidence.
-6. **Verify upgrades together.** Resolve qualifying candidates per declaration manifest, across bundles. Duplicate recommendations must share a version. Failed candidates can retry at a shared reviewed compatible version alongside accepted upgrades; a conflicting retry fails and keeps the accepted set. Accepted versions populate `triage.verified_versions[package]`. See [Verification scope](#verification-scope).
+5. **Build bundles.** Apply supported Renovate rules or optional LLM grouping. Otherwise, group related findings by dependency evidence, falling back to ecosystem and upgrade type for unconnected findings or if graph grouping fails. Each bundle carries the highest severity among its packages and retains the original triage evidence.
+6. **Verify upgrades together.** Stage each declaration manifest and its available support files in a temporary workspace, provision its tools with mise, and check its baseline before resolving candidates across bundles. Duplicate recommendations must share a qualifying version. Failed candidates can be retried alongside accepted upgrades; only versions that resolve in an accepted set are verified. Accepted versions populate `triage.verified_versions[package]`. See [Verification scope](#verification-scope).
 7. **Export results.** Write the complete plan, including unresolved findings, to `remediation-plan.json`. Fetch the source Renovate configuration and preserve its user-authored rules while replacing this generator's previous rules. Append exact-version rules only for verified recommendations. Return the plan to the CLI for JSON output.
 
 Code-scanning findings contribute to the collection summary; package triage currently builds its package list from Dependabot alerts.
@@ -61,13 +61,14 @@ The workflow records the dependency path and searches for parent upgrades whose 
 Requirements:
 
 - Python 3.10+ and [uv](https://docs.astral.sh/uv/).
+- [mise](https://mise.jdx.dev/getting-started.html) on `PATH` (or `MISE_EXECUTABLE`) for verification tool provisioning.
 - A `GITHUB_TOKEN` with access to the repository's contents, pull requests, Dependabot alerts, and code-scanning alerts.
 - Only the tools for the target formats:
 
 | Ecosystem | Tools |
 | --- | --- |
-| npm / Yarn | npm and `npx`; Yarn for relationships; Corepack for Yarn 4 verification |
-| Python | Review: `pcu` or `uvx` (requirements), `uvx` (uv), `poetry-plugin-up` (Poetry). Verification: `uv`, plus Poetry for Poetry projects |
+| npm / Yarn / pnpm | npm and `npx` for review; Yarn for relationships. Verification provisions Node through mise and uses Corepack for supported Yarn 4 and pnpm projects |
+| Python | Review: `pcu` or `uvx` (requirements), `uvx` (uv), `poetry-plugin-up` (Poetry). Verification provisions uv, or Python and Poetry for Poetry projects, through mise |
 | .NET | .NET SDK |
 
 See [reviewer commands](AGENTS_AND_TOOLS.md#reviewers). Candidate collection and resolution may need registry access.
@@ -94,8 +95,22 @@ The CLI also accepts a GitHub repository URL for `--repo`. Logs go to stderr; th
 | `--ecosystems` | `SECURITY_REMEDIATION_ECOSYSTEMS` | All; comma-separated names or groups (`python`, `npm`, `dotnet`). |
 | `--verification-enabled true\|false` | `SECURITY_REMEDIATION_VERIFICATION_ENABLED` | `true`; resolution verification. |
 | `--llm-enabled true\|false` | `SECURITY_REMEDIATION_LLM_ENABLED` | `false`; local Ollama grouping when no Renovate config exists. |
-| `llm_verification_suggestions_enabled` (config / workflow input) | `SECURITY_REMEDIATION_LLM_VERIFICATION_SUGGESTIONS_ENABLED` | `true`; advice for failed upgrades (needs LLM enabled; never aborts the run). |
+| Configuration / workflow input only | `SECURITY_REMEDIATION_LLM_GROUPING_ENABLED` | `true`; use LLM-assisted grouping when enabled and no Renovate config is available. |
+| Configuration / workflow input only | `SECURITY_REMEDIATION_LLM_VERIFICATION_SUGGESTIONS_ENABLED` | `false`; advice for failed or unavailable verification (needs LLM enabled; never aborts the run). |
 | `--artifact-output true\|false` | `SECURITY_REMEDIATION_ARTIFACT_OUTPUT` | `true`; write plan and Renovate files. |
+
+The reusable workflow also passes detected runtime versions and declared project constraints to the agent:
+
+| Environment variable | Purpose |
+| --- | --- |
+| `SECURITY_REMEDIATION_PROJECT_PYTHON` / `SECURITY_REMEDIATION_PROJECT_PYTHON_DECLARED` | Python runtime used and the project's declared Python constraint. |
+| `SECURITY_REMEDIATION_PROJECT_NODE` / `SECURITY_REMEDIATION_PROJECT_NODE_DECLARED` | Node.js runtime used and the project's declared Node.js constraint. |
+| `SECURITY_REMEDIATION_PROJECT_DOTNET` / `SECURITY_REMEDIATION_PROJECT_DOTNET_DECLARED` | .NET SDK used and the project's declared .NET constraint. |
+| `SECURITY_REMEDIATION_PROJECT_YARN` / `SECURITY_REMEDIATION_PROJECT_YARN_DECLARED` | Yarn version used and the project's declared Yarn constraint. |
+
+For local runs, these runtime variables can be set explicitly; corresponding `*_DECLARED` values are optional context. `SECURITY_REMEDIATION_VERIFICATION_TIMEOUT` limits the verification agent to 1800 seconds by default, and `SECURITY_REMEDIATION_MANIFEST_TIMEOUT` limits each manifest to 900 seconds by default. Both are configurable in seconds and cover preparation, provisioning, and resolution. A manifest is also bounded by the remaining agent budget. `LOG_LEVEL` controls logging and defaults to `WARNING`.
+
+For verification, set the project Node version for npm, Yarn, and pnpm; the project Python version for Poetry; and the project .NET version for NuGet. Yarn Classic also needs an exact Yarn 1.x version from the runtime context or `packageManager`; Yarn 4 needs an exact selected or declared Yarn 4 version. Python requirements and uv verification can use uv's default environment when a project Python version is not supplied.
 
 CLI values override environment settings. Artifacts are written to the **current working directory**, so run from a directory where replacing `renovate.json5` and `remediation-plan.json` is intended. Stdout JSON is returned even when file output is disabled.
 
@@ -110,15 +125,18 @@ The CLI only writes local files. Publishing configuration, creating tracking iss
 
 | Project format | Resolution check |
 | --- | --- |
-| npm manifests with available lockfile | Lockfile-only `npm install --legacy-peer-deps` in a disposable snapshot; peer compatibility is not checked and this is recorded in the notes |
-| Standalone Yarn Classic projects | Script-free install using the exact declared Yarn 1.x version (1.22.22 by default), followed by installed-version checks |
+| npm manifests | Lockfile-only dry-run with strict peer and engine checks |
+| Supported Yarn Classic projects and workspaces | Script-free install using the selected Yarn 1.x version, followed by installed-version checks |
 | Supported standalone Yarn 4 projects | Corepack lockfile-only resolution using the exact declared Yarn version, followed by lockfile version checks |
 | Python requirements and supported PEP 621 projects | Joint `uv pip compile` resolution with `--only-binary :all:` and exact-version output checks |
+| Supported native uv projects and workspaces with `uv.lock` | `uv lock --dry-run --no-build` with candidate constraints in a staged workspace |
 | NuGet projects with inline package versions or overrides | `dotnet restore` with NU1605/NU1608 treated as errors, followed by resolved-version checks |
-| Legacy `[tool.poetry.dependencies]` projects with `poetry.lock` | `poetry update <packages> --dry-run` in a disposable snapshot with directly declared candidates pinned; a zero exit is the success signal |
-| Native uv workspaces with `uv.lock`, Yarn 2/3 and Yarn workspaces, pnpm-native projects, and NuGet central versions without inline overrides | Verification unsupported unless a dedicated engine applies (uv workspaces use `uv lock --dry-run`); candidate collection is independent |
+| Legacy `[tool.poetry.dependencies]` projects with `poetry.lock` | `poetry lock` in a disposable snapshot with supported direct candidates pinned and resulting lockfile checks |
+| Supported standalone pnpm projects | Lockfile-only resolution with strict peer checks |
 
-Verification stages one declaration manifest and its available lockfile; workspace siblings, local dependencies, shared build files, and private registry configuration are not staged. It can use the network and download metadata or binary distributions. Checks reflect the runner's platform and runtime. Verification does not execute application builds or tests or independently rescan advisories. Missing tools, unsupported formats, conflicting candidates, or failed resolution leave recommendations unverified.
+Snapshot support varies by engine; local dependencies, shared build files, and private registry configuration may require additional inputs and are not generally staged. Verification can use the network and download metadata or packages. Checks reflect the selected runtime and runner platform. Verification does not execute application builds or tests or independently rescan advisories. Missing tools, unsupported formats, conflicting candidates, or failed resolution leave recommendations unverified.
+
+Temporary workspaces are **not filesystem sandboxes**: commands run on the host and may access files outside the snapshot.
 
 See [verification details](src/engines/remediation_verification/README.md) for the engine behavior.
 

@@ -10,10 +10,10 @@ def load(env, **kwargs):
 
 def test_actions_environment_drives_all_values():
     config = load({
-        "GITHUB_TOKEN": "ghp_secret123", "GITHUB_REPOSITORY": "sumathi-thirumani/unified-scheduling",
+        "GITHUB_TOKEN": "ghp_secret123", "GITHUB_REPOSITORY": "example-org/example-repo",
         "SECURITY_REMEDIATION_ECOSYSTEMS": "npm, PIP", "SECURITY_REMEDIATION_VERIFICATION_ENABLED": "false",
     })
-    assert config.repository == {"owner": "sumathi-thirumani", "name": "unified-scheduling"}
+    assert config.repository == {"owner": "example-org", "name": "example-repo"}
     assert config.ecosystems == frozenset({"npm", "npm_and_yarn", "yarn", "pip"})
     assert config.verification_enabled is False
     assert "ghp_secret123" not in repr(config)
@@ -99,3 +99,10 @@ def test_verification_suggestions_can_be_disabled_independently():
     assert config.llm_enabled is True
     assert config.llm_verification_suggestions_enabled is False
     assert load(env, owner="o", repo="r", llm_verification_suggestions_enabled=True).llm_verification_suggestions_enabled is True
+
+
+def test_verification_suggestions_default_off_but_allow_opt_in():
+    env = {"GITHUB_TOKEN": "t", "SECURITY_REMEDIATION_LLM_ENABLED": "true"}
+    assert load(env, owner="o", repo="r").llm_verification_suggestions_enabled is False
+    env["SECURITY_REMEDIATION_LLM_VERIFICATION_SUGGESTIONS_ENABLED"] = "true"
+    assert load(env, owner="o", repo="r").llm_verification_suggestions_enabled is True

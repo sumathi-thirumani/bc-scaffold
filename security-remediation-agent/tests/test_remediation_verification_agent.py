@@ -2,112 +2,128 @@ import asyncio
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
+import src.agents.remediation_verification_agent as verification_agent
 from src.agents.remediation_verification_agent import RemediationVerificationAgent
-from src.engines.remediation_verification.verification_engine import ManifestFile
+from src.engines.remediation_verification.runner.executor import VerificationExecutor
+from src.engines.remediation_verification.schemas.candidate_verification_result import (
+    CandidateVerificationResult, VerificationOutcome, VerificationReason,
+)
 from src.models.remediation_plan import RemediationPlan, RemediationPackageBundle
 from src.models.security_package_triage import PackageUpgradeRecommendation, SecurityPackageTriage
 from src.models.security_remediation_context import WorkflowRunnerContext
 
 
-def test_agent_populates_versions_and_keeps_failures_unresolved():
-    recs = [PackageUpgradeRecommendation(package=name, from_version="1.0.0",
-             qualifying_upgrade_versions=["2.0.0"]) for name in ("a", "b")]
-    triage = SecurityPackageTriage(package="child", ecosystem="npm", manifest_path="package.json",
-        vulnerability_version_range="<2", vulnerability_fixed_version="2",
-        package_upgrade_recommendations=recs, verified_versions={"a": "stale", "b": "stale"},
-            compatible_versions={"a": "2.0.0", "b": "2.0.0"})
-    plan = RemediationPlan([RemediationPackageBundle("npm", "default", "high", [triage])])
-    class Factory:
-        def verify(self, ecosystem, manifest, recommendations, compatible_versions, runner_context):
-            assert compatible_versions == ["2.0.0", "2.0.0"]
-            return [["2.0.0"], []]
-    agent = RemediationVerificationAgent(manifest_tool=NS(), engine_factory=Factory())
-    agent._manifest_file = AsyncMock(return_value=ManifestFile("package.json", "{}"))
-    assert asyncio.run(agent.verify(plan, {"owner": "o", "name": "r"}, ref="feature")) is plan
-    assert triage.verified_versions == {"a": "2.0.0", "b": None}
-    assert "Verification failed for b" in triage.notes
-    assert agent._manifest_file.await_args.args[2] == "feature"
+def make_plan(*triages):
+    return RemediationPlan([RemediationPackageBundle("npm", "default", "high", list(triages))])
 
 
-def test_missing_manifest_clears_previous_verification():
-    rec = PackageUpgradeRecommendation(package="a", from_version="1", qualifying_upgrade_versions=["2"])
-    triage = SecurityPackageTriage(package="a", ecosystem="npm", manifest_path="package.json",
+def entry(package, path="package.json", ecosystem="npm"):
+    recommendation = PackageUpgradeRecommendation(
+        package=package, from_version="1.0.0", qualifying_upgrade_versions=["2.0.0"])
+    triage = SecurityPackageTriage(
+        package=package, ecosystem=ecosystem, manifest_path=path,
         vulnerability_version_range="", vulnerability_fixed_version="",
-        package_upgrade_recommendations=[rec], verified_versions={"a": "stale"})
-    plan = NS(remediation_plan_bundles=[NS(packages=[triage])])
-    agent = RemediationVerificationAgent(manifest_tool=NS())
-    agent._manifest_file = AsyncMock(return_value=None)
-    asyncio.run(agent.verify(plan, {"owner": "o", "name": "r"}))
-    assert triage.verified_version("a") is None
-    assert rec.qualifying_upgrade_versions[0].verification_status == "FAILED"
+        package_upgrade_recommendations=[recommendation], verified_versions={package: "stale"})
+    return recommendation, triage
 
 
-def test_manifest_fetch_failure_fails_only_that_manifest():
-    def entry(package, path):
-        rec = PackageUpgradeRecommendation(package=package, from_version="1", qualifying_upgrade_versions=["2"])
-        return rec, SecurityPackageTriage(package=package, ecosystem="npm", manifest_path=path,
-            vulnerability_version_range="", vulnerability_fixed_version="", package_upgrade_recommendations=[rec])
+def result(number, package, status, *, version=None, note=None):
+    return CandidateVerificationResult(
+        number=number, package=package, versions=["2.0.0"], qualifying_versions=["2.0.0"],
+        current_version="1.0.0", verification_result=status, verified_version=version,
+        verification_notes=note,
+    )
+
+
+def test_agent_dispatches_one_manifest_and_publishes_only_verified_results():
+    first, triage = entry("a")
+    second = PackageUpgradeRecommendation(
+        package="b", from_version="1.0.0", qualifying_upgrade_versions=["2.0.0"])
+    triage.package_upgrade_recommendations.append(second)
+    triage.verified_versions["b"] = "stale"
+    executor = NS(execute=AsyncMock(return_value={
+        "baseline": {"status": "passed"},
+        "candidate_results": [
+            result(1, "a", VerificationOutcome.VERIFIED, version="2.0.0"),
+            result(2, "b", VerificationOutcome.FAILED, note="resolution failed"),
+        ],
+    }))
+    agent = RemediationVerificationAgent(manifest_tool=NS(), executor=executor)
+    plan = make_plan(triage)
+
+    assert asyncio.run(agent.verify(plan, {"owner": "o", "name": "r"}, ref="feature")) is plan
+    assert executor.execute.await_count == 1
+    assert len(executor.execute.await_args.kwargs["entries"]) == 2
+    assert executor.execute.await_args.kwargs["ref"] == "feature"
+    assert triage.verified_versions == {"a": "2.0.0", "b": None}
+    assert first.qualifying_upgrade_versions[0].isVerified
+    assert second.qualifying_upgrade_versions[0].verification_status == "FAILED"
+    assert "resolution failed" in triage.notes
+
+
+def test_default_agent_uses_environment_managed_executor():
+    assert isinstance(RemediationVerificationAgent(manifest_tool=NS()).executor, VerificationExecutor)
+
+
+def test_manifest_fetch_failure_isolated_from_other_manifests():
     bad_rec, bad = entry("a", "bad/package.json")
     good_rec, good = entry("b", "good/package.json")
-    plan = NS(remediation_plan_bundles=[NS(packages=[bad, good])])
 
-    class Factory:
-        def verify(self, ecosystem, manifest, recommendations, compatible_versions, runner_context):
-            return [["2"]]
-    agent = RemediationVerificationAgent(manifest_tool=NS(), engine_factory=Factory())
-
-    async def manifest_file(owner, name, ref, ecosystem, path):
-        if path.startswith("bad"):
+    async def execute(**kwargs):
+        if kwargs["manifest"].startswith("bad"):
             raise RuntimeError("GitHub 502")
-        return ManifestFile(path, "{}")
-    agent._manifest_file = manifest_file
-    asyncio.run(agent.verify(plan, {"owner": "o", "name": "r"}))
-    assert bad_rec.qualifying_upgrade_versions[0].verification_status == "FAILED"
-    assert "GitHub 502" in bad_rec.qualifying_upgrade_versions[0].verification_message
-    assert good.verified_versions["b"] == "2"
+        return {"baseline": {"status": "passed"},
+                "candidate_results": [result(1, "b", VerificationOutcome.VERIFIED, version="2.0.0")]}
+
+    agent = RemediationVerificationAgent(manifest_tool=NS(), executor=NS(execute=execute))
+    asyncio.run(agent.verify(make_plan(bad, good), {"owner": "o", "name": "r"}))
+    assert bad.verified_versions["a"] is None
+    assert not bad_rec.qualifying_upgrade_versions[0].isVerified
+    assert "GitHub 502" in bad.notes
+    assert good.verified_versions["b"] == "2.0.0"
+    assert good_rec.qualifying_upgrade_versions[0].isVerified
 
 
-def test_project_python_is_passed_to_verification_context():
-    recommendation = PackageUpgradeRecommendation(package='django', from_version='4.1', qualifying_upgrade_versions=['5.2'])
-    triage = SecurityPackageTriage(package='django', ecosystem='pip', manifest_path='requirements.txt',
-        vulnerability_version_range='', vulnerability_fixed_version='', package_upgrade_recommendations=[recommendation])
-    plan = NS(remediation_plan_bundles=[NS(packages=[triage])])
-    class Factory:
-        def verify(self, ecosystem, manifest, recommendations, compatible_versions, runner_context):
-            assert runner_context[0].version_detected == '3.10'
-            return [[]]
-    agent = RemediationVerificationAgent(manifest_tool=NS(), engine_factory=Factory())
-    agent._manifest_file = AsyncMock(return_value=ManifestFile('requirements.txt', 'django==4.1'))
-    asyncio.run(agent.verify(plan, {'owner': 'o', 'name': 'r', 'runner_context': [
-        WorkflowRunnerContext(ecosystem='python', version_detected='3.10')]}))
+def test_project_python_is_passed_to_executor():
+    _, triage = entry("django", "requirements.txt", "pip")
+    context = [WorkflowRunnerContext(ecosystem="python", version_detected="3.10")]
+    executor = NS(execute=AsyncMock(return_value={
+        "baseline": {"status": "passed"}, "candidate_results": []}))
+    asyncio.run(RemediationVerificationAgent(manifest_tool=NS(), executor=executor).verify(
+        make_plan(triage), {"owner": "o", "name": "r", "runner_context": context}))
+    assert executor.execute.await_args.kwargs["runner_context"] == context
 
 
+def test_timeout_does_not_verify_candidate_or_retain_stale_result():
+    recommendation, triage = entry("a")
+    timeout = result(1, "a", VerificationOutcome.NOT_VERIFIED, note="Verification timed out")
+    timeout.verification_reason = VerificationReason.EXECUTION_ERROR
+    timeout.version_attempts = [{"version": "2.0.0", "status": "timeout"}]
+    executor = NS(execute=AsyncMock(return_value={
+        "baseline": {"status": "passed"}, "candidate_results": [timeout]}))
+    asyncio.run(RemediationVerificationAgent(manifest_tool=NS(), executor=executor).verify(
+        make_plan(triage), {"owner": "o", "name": "r"}))
+    assert triage.verified_versions["a"] is None
+    assert not recommendation.qualifying_upgrade_versions[0].isVerified
+    assert recommendation.qualifying_upgrade_versions[0].verification_status == "NOT VERIFIED"
 
-def test_timeout_worker_cannot_mutate_published_candidates(monkeypatch):
-    import threading
-    from src.agents import remediation_verification_agent as module
-    ready, release = threading.Event(), threading.Event()
-    class SlowFactory:
-        def verify(self, ecosystem, manifest, recommendations, compatible_versions, runner_context):
-            ready.set()
-            release.wait(2)
-            recommendations[0].qualifying_upgrade_versions[0].isVerified = True
-            return [['2']]
-    rec = PackageUpgradeRecommendation(package='a', from_version='1', qualifying_upgrade_versions=['2'])
-    triage = SecurityPackageTriage(package='a', ecosystem='npm', manifest_path='package.json',
-        vulnerability_version_range='', vulnerability_fixed_version='', package_upgrade_recommendations=[rec])
-    plan = NS(remediation_plan_bundles=[NS(packages=[triage])])
-    agent = RemediationVerificationAgent(manifest_tool=NS(), engine_factory=SlowFactory())
-    agent._manifest_file = AsyncMock(return_value=ManifestFile('package.json', '{}'))
-    monkeypatch.setattr(module, 'VERIFICATION_TIMEOUT_SECONDS', 0.05)
-    async def check():
-        await agent.verify(plan, {'owner': 'o', 'name': 'r'})
-        release.set()
-    try:
-        asyncio.run(check())
-    finally:
-        release.set()
-    assert ready.is_set()
-    assert triage.verified_version('a') is None
-    assert not rec.qualifying_upgrade_versions[0].isVerified
-    assert rec.qualifying_upgrade_versions[0].verification_status == 'FAILED'
+
+def test_agent_deadline_skips_remaining_manifests_and_keeps_completed_results(monkeypatch):
+    first, first_triage = entry("a", "first/package.json")
+    second, second_triage = entry("b", "second/package.json")
+    clock = iter([0.0, 1.0, 1801.0])
+    monkeypatch.setattr(verification_agent, "time", NS(monotonic=lambda: next(clock)))
+    monkeypatch.delenv("SECURITY_REMEDIATION_VERIFICATION_TIMEOUT", raising=False)
+    executor = NS(execute=AsyncMock(return_value={
+        "baseline": {"status": "passed"},
+        "candidate_results": [result(1, "a", VerificationOutcome.VERIFIED, version="2.0.0")],
+    }))
+    asyncio.run(RemediationVerificationAgent(manifest_tool=NS(), executor=executor).verify(
+        make_plan(first_triage, second_triage), {"owner": "o", "name": "r"}))
+    assert executor.execute.await_count == 1
+    assert executor.execute.await_args.kwargs["deadline"] == 1800.0
+    assert first.qualifying_upgrade_versions[0].isVerified
+    assert first_triage.verified_versions["a"] == "2.0.0"
+    assert not second.qualifying_upgrade_versions[0].isVerified
+    assert second_triage.verified_versions["b"] is None
+    assert "timed out before this manifest" in second_triage.notes

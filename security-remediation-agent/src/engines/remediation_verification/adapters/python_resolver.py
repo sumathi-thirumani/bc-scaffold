@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 
+import tomli
 import tomlkit
 from packaging.version import InvalidVersion, Version
 
@@ -20,9 +21,8 @@ PYTHON_ECOSYSTEMS = frozenset({"pip", "pypi", "python", "poetry", "uv"})
 class PythonResolver:
     """Verify Python pins with uv pip compile and joint constraints.
 
-    Core idea: replace selected requirement specifiers, retain unrelated constraints,
-    compile the graph, and confirm selected versions in the output. Native Poetry
-    and uv workspace resolution are unsupported unless handled by Poetry dry-run."""
+    Core idea: retain unrelated constraints and resolve candidate pins in a
+    disposable snapshot, using native uv or Poetry when applicable."""
     def _run_command(self, *args):
         return run(*args)
     @staticmethod
@@ -60,7 +60,6 @@ class PythonResolver:
 
     def run_resolver(self, snapshot, project, targets):
         """Compile one supported Python manifest with exact constraints and confirm selected versions."""
-        import tomli
         if len(targets) != 1:
             raise UnsupportedVerification("Multiple Python manifests require an explicit shared resolution input")
         manifest, upgrades = next(iter(targets.items()))
@@ -96,14 +95,13 @@ class PythonResolver:
                 raise ValueError(f"Resolved graph does not contain the requested {name}=={version}")
 
     def _run_uv_lock_dry_run(self, snapshot, upgrades):
-        import tomllib
         lock = snapshot / self._uv_lock_path
         root = lock.parent
         manifest = root / 'pyproject.toml'
         if not manifest.exists() or not lock.exists():
             raise UnsupportedVerification('Native uv verification requires the workspace root manifest and lockfile')
         declared = set()
-        root_data = tomllib.loads(manifest.read_text(encoding='utf-8'))
+        root_data = tomli.loads(manifest.read_text(encoding='utf-8'))
         workspace = root_data.get('tool', {}).get('uv', {}).get('workspace', {})
         paths = {manifest}
         for pattern in workspace.get('members', []):
@@ -115,7 +113,7 @@ class PythonResolver:
                 if candidate.is_file():
                     paths.add(candidate)
         for path in paths:
-            data = tomllib.loads(path.read_text(encoding='utf-8'))
+            data = tomli.loads(path.read_text(encoding='utf-8'))
             sources = data.get('tool', {}).get('uv', {}).get('sources', {})
             for value in sources.values():
                 for source in value if isinstance(value, list) else [value]:

@@ -117,7 +117,7 @@ class SecurityRemediationConfig:
     verification_enabled: bool = True
     llm_enabled: bool = False
     llm_grouping_enabled: bool = True
-    llm_verification_suggestions_enabled: bool = True
+    llm_verification_suggestions_enabled: bool = False
     artifact_output: bool = True
     ref: str | None = None
 
@@ -184,7 +184,7 @@ class SecurityRemediationConfig:
                 True, LLM_GROUPING_ENV),
             llm_verification_suggestions_enabled=parse_bool(
                 llm_verification_suggestions_enabled if llm_verification_suggestions_enabled is not None else env.get(LLM_VERIFICATION_SUGGESTIONS_ENV),
-                True, LLM_VERIFICATION_SUGGESTIONS_ENV),
+                False, LLM_VERIFICATION_SUGGESTIONS_ENV),
             artifact_output=parse_bool(
                 artifact_output if artifact_output is not None else env.get(ARTIFACT_OUTPUT_ENV),
                 True,

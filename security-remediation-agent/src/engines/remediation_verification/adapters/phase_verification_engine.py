@@ -2,7 +2,8 @@
 
 import logging
 
-from ..schemas.candidate_verification_result import VerificationOutcome
+from ..runner.environment_manager import deadline_expired
+from ..schemas.candidate_verification_result import CandidateVerificationResult, VerificationOutcome, VerificationReason
 from .candidate_retry import verify_with_retries
 
 logger = logging.getLogger(__name__)
@@ -31,6 +32,17 @@ class PhaseVerificationEngine:
         logger.info("Candidate resolution attempt completed: %d", self._commands_used)
 
     def _verify_phase(self, bundles, environment, verification_command, phase, accepted):
+        if deadline_expired(environment):
+            return [
+                CandidateVerificationResult(
+                    number=package.number, package=package.package, versions=package.versions,
+                    qualifying_versions=package.qualifying_versions, current_version=package.current_version,
+                    verification_result=VerificationOutcome.NOT_ATTEMPTED,
+                    verification_reason=VerificationReason.EXECUTION_ERROR,
+                    verification_notes="Verification timed out before this phase could be attempted.",
+                )
+                for bundle in bundles for package in bundle.ranked_packages
+            ]
         if phase in self.retry_phases:
             return verify_with_retries(self, bundles, environment, verification_command, phase, accepted)
         return self._verify_phase_base(bundles, environment, verification_command, phase, accepted)
