@@ -265,7 +265,6 @@ class ManifestTool:
             text, cacheable = await self._fetch(owner, repo, path, ref)
             if cacheable:
                 cache.set(key, text)
-                logger.info("Cached repository file with key %s", key)
             return text
 
     async def repository_tree(self, owner: str, repo: str, ref: str | None = None) -> list[dict[str, str]]:

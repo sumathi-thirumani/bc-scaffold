@@ -6,7 +6,6 @@ import fnmatch
 import logging
 import re
 import shutil
-import time
 from pathlib import PurePosixPath
 from subprocess import TimeoutExpired
 from semantic_version import NpmSpec, Version as SemVersion
@@ -84,16 +83,12 @@ class YarnVerificationEngine(NodeVerificationEngine):
         key = (package.casefold(), version)
         if key in cache:
             return cache[key]
-        started = time.monotonic()
         try:
             response = environment.execute([
                 "npm", "view", f"{package}@{version}", "peerDependencies", "engines", "--json",
             ], timeout=60)
         except (OSError, TimeoutExpired) as error:
             return {"status": "error", "message": redact_diagnostic(str(error))}
-        finally:
-            logger.info("%s metadata lookup duration: package=%s version=%s seconds=%.2f",
-                        self.manager_name, package, version, time.monotonic() - started)
         if response.returncode != 0:
             return {"status": "error", "message": redact_diagnostic((response.stderr or response.stdout or "npm view failed").strip())}
         try:
@@ -113,11 +108,6 @@ class YarnVerificationEngine(NodeVerificationEngine):
                             redact_diagnostic(diagnostic.stderr or "(empty)"))
             except (OSError, TimeoutExpired):
                 logger.exception("Yarn peer requirements diagnostic could not complete")
-        else:
-            logger.info("Yarn Classic peer diagnostics from npm view (declared metadata):")
-            for package, (version, _, metadata) in selected.items():
-                logger.info("Yarn Classic npm view: package=%s version=%s result=%s",
-                            package, version, redact_diagnostic(str(metadata)))
 
     async def prepare(self, *, manifest, entries, repo, ref, manifest_tool, runner_context):
         node_versions = {item.version_detected for item in (runner_context or [])

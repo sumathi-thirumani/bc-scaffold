@@ -101,14 +101,12 @@ class NpmMetadataClient:
 
     async def _fetch_and_cache(self, package: str) -> dict:
         """Cache successful responses and release pending entries on every outcome."""
-        started = time.monotonic()
         try:
             metadata = await self._fetch(package)
             self._cache[package] = metadata
             return metadata
         finally:
             self._inflight.pop(package, None)
-            logger.info("npm registry metadata: package=%s elapsed=%.3fs", package, time.monotonic() - started)
 
     async def _fetch(self, package: str) -> dict:
         url = NPM_REGISTRY_URL.format(name=quote(package, safe=""))

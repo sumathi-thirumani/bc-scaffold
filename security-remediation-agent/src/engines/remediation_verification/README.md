@@ -29,7 +29,7 @@ Unsupported inputs, baseline failures, and provisioning errors leave affected ca
 
 ## Runtime and baseline
 
-The workflow supplies detected runtime versions in the runner context. Adapters select the required mise tools: Node for npm and Yarn, Python and the Poetry version recorded in `poetry.lock` for Poetry, uv for other Python resolution, and .NET for NuGet. Yarn and pnpm can also use Corepack. mise and access to the relevant tool downloads and registries are required. Provisioning happens in a temporary tool home for each workspace.
+The workflow supplies detected runtime versions in the runner context. Adapters select the required mise tools: Node for npm and Yarn, Python and the Poetry version recorded in `poetry.lock` for Poetry, uv for other Python resolution, and .NET for NuGet. Yarn and pnpm can also use Corepack. mise and access to the relevant tool downloads and registries are required. Installed mise tools and their cache are shared across verification workspaces for one verification run and removed afterwards. Each workspace retains its own home and configuration.
 
 The baseline checks the original staged inputs before any candidate group. A baseline failure stops candidate verification for that manifest and is recorded in the verification notes; it is not automatically repaired. Runtime provisioning and baseline failures are distinct from candidate dependency conflicts.
 

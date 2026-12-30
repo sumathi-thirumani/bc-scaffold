@@ -1,4 +1,5 @@
 """Contract and helpers for resolution-only verification engines."""
+
 import shutil
 import subprocess
 import time
@@ -44,6 +45,7 @@ class ManifestFile:
 
 def run(args, cwd, extra_env=None):
     from ...utils.subprocess_env import minimal_subprocess_env
+
     executable = shutil.which(args[0])
     if executable is None:
         raise UnsupportedVerification(f"Required command is unavailable: {args[0]}")
@@ -60,8 +62,6 @@ def run(args, cwd, extra_env=None):
             f"{args[0]} resolution failed (exit {result.returncode})"
             + (f":\n{diagnostics}" if diagnostics else "")
         )
-
-
 
 
 class VerificationEngine(Protocol):

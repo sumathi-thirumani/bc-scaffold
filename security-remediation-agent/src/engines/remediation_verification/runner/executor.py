@@ -103,9 +103,6 @@ class VerificationExecutor:
         for bundle in prepared["bundles"]:
             logger.info("Ranked verification bundle: group=%s severity=%s rank=%s",
                         bundle.group, bundle.severity, bundle.severity_number)
-            for package in bundle.ranked_packages:
-                logger.info("Ranked package: number=%s package=%s current=%s versions=%s",
-                            package.number, package.package, package.current_version, package.versions)
         return await asyncio.to_thread(self._execute_prepared, engine, prepared, deadline)
 
     @staticmethod
@@ -168,13 +165,6 @@ class VerificationExecutor:
             if result["status"] == "passed":
                 try:
                     results = engine.verify(bundles, environment, baseline_output["command"])
-                    for candidate in results:
-                        logger.info("Candidate verification: number=%s package=%s status=%s verified_version=%s reason=%s",
-                                    candidate.number, candidate.package, candidate.verification_result,
-                                    candidate.verified_version, candidate.verification_reason)
-                        for attempt in candidate.version_attempts:
-                            logger.info("Version verification: number=%s package=%s version=%s status=%s",
-                                        candidate.number, candidate.package, attempt["version"], attempt["status"])
                     output["candidate_results"] = _expand_results(bundles, results)
                 except NotImplementedError as error:
                     logger.warning("Candidate verification is not implemented for %s", type(engine).__name__)

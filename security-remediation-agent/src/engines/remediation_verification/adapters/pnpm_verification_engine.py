@@ -97,8 +97,7 @@ class PnpmVerificationEngine(YarnVerificationEngine):
                 "verification_note": f"{self.success_note} Source manager: {self.source_manager}."}
 
     def diagnose_failure(self, environment, selected):
-        for package, (version, _, metadata) in selected.items():
-            logger.info("pnpm candidate metadata: package=%s version=%s result=%s", package, version, metadata)
+        pass
 
     def check_candidate_versions(self, environment, selected):
         try:

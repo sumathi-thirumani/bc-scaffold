@@ -4,7 +4,7 @@ Reusable automation for reviewing GitHub security findings and planning dependen
 
 The Python workflow traces vulnerable dependencies and their parent packages, uses npm, Python, and .NET reviewers to recommend compatible upgrades, and exports a remediation plan with Renovate rules for upgrades verified through dependency resolution. Dependabot findings drive package remediation; selected code-scanning findings contribute to the summary.
 
-The pipeline is deterministic and does not require an LLM. Resolution verification checks dependency compatibility on the runner; application builds, tests, and security review remain part of the target project's release process.
+The default pipeline does not require an LLM. Results can vary with repository data, registry contents, available tools, and optional LLM settings. Resolution verification checks dependency compatibility on the runner; application builds, tests, and security review remain part of the target project's release process.
 
 ## Overall flow
 
@@ -89,9 +89,28 @@ flowchart LR
     style S7 fill:none,stroke:none
 ```
 
-**Supported ecosystems:** JavaScript (npm, Yarn), Python (pip/PyPI, Poetry), and .NET (NuGet). Resolution verification supports npm, standalone Yarn Classic and Yarn 4, Python requirements/PEP 621, Poetry projects with `poetry.lock`, and inline NuGet project references; see [verification limits](security-remediation-agent/src/engines/remediation_verification/README.md#limits).
+**Supported ecosystems:** JavaScript (npm, Yarn), Python (pip/PyPI, Poetry), and .NET (NuGet). Resolution verification also supports selected Yarn Classic and uv workspaces and standalone pnpm screening; see the full [verification scope](security-remediation-agent/README.md#verification-scope) and [limits](security-remediation-agent/src/engines/remediation_verification/README.md#limits).
 
 Solid arrows show execution order; dotted connectors attach agent responsibilities. Each numbered stage maps to an agent coordinated by `SecurityOrchestrator`. With no findings, the orchestrator exports an empty plan after artifact collection. Verification can be disabled. GitHub Actions uses the exported plan to prepare tracking issues and a workflow summary; issue creation requires work and a non-dry run. See the [agent architecture](security-remediation-agent/README.md#architecture) for implementation details.
+
+## Developer and agent responsibilities
+
+The agents automate analysis and planning:
+
+| Stage | Responsibility |
+| --- | --- |
+| Discover | Collect findings from supported security sources. |
+| Triage | Assess affected dependencies and trace their relationships. |
+| Plan | Identify upgrade candidates and prepare remediation recommendations. |
+| Verify | Check proposed upgrades through dependency resolution and report the outcome. |
+
+When there is work and the run is not a dry run, the workflow creates or updates remediation issues. These bring together vulnerability findings, recommendations and verification status, and applicable bot PRs. Unresolved findings and failed or unavailable verification still require attention; a recommendation is not necessarily a verified upgrade.
+
+![Remediation issues bring findings, plans, and bot PRs together for developer review and action](docs/images/remediation-developer-interaction.png)
+
+Developers configure and run the workflow, review the findings, and assess recommended upgrades against application requirements, compatibility, impact, and business priorities. They decide whether to implement changes, review and merge applicable PRs, and investigate findings that need manual attention.
+
+**Design principle:** Agents reduce investigation effort; developers retain ownership of remediation decisions, code changes, and approvals. The agents do not independently apply or merge changes.
 
 ## Documentation
 
@@ -113,6 +132,20 @@ Solid arrows show execution order; dotted connectors attach agent responsibiliti
 ## Get started
 
 Follow the [agent setup and run instructions](security-remediation-agent/README.md#run-locally). The CLI writes `remediation-plan.json` and `renovate.json5` in the current working directory and prints the returned plan as JSON.
+
+For the Dev Container, copy `.devcontainer/.env.example` to `.devcontainer/.env` and `.devcontainer/security-remediation/.env.example` to `.devcontainer/security-remediation/.env` before opening the repository in the container. Set `OLLAMA_MODEL` in the first file and the agent settings, including `GITHUB_TOKEN`, in the second. Recreate the container after changing either file. Both local files are ignored by Git.
+
+With Docker, `just`, and the Dev Container CLI installed on the host, use `just container-up` to start it, `just container-rebuild` to recreate it after configuration changes, and `just container-stop` to stop it. `just container-build` builds the image. On Windows, `just` also needs a compatible `sh` on the host PATH. Open a terminal in the Dev Container to run the commands below. On first startup, Ollama downloads the configured model; the model is retained in a Docker volume.
+
+Inside the Dev Container, run the agent using [just](https://just.systems/):
+
+```bash
+just run --owner example-org --repo example-repo
+```
+
+The agent writes artifacts to `.devcontainer/output/`, which is retained in the workspace and ignored by Git; subsequent runs may replace artifacts there. Run `just` to list commands, including `just test` and `just test-js`. The Dev Container installs `just` during creation.
+
+`just run` loads `.devcontainer/security-remediation/.env` when present. Existing environment variables take precedence, so restart the container to refresh variables injected at container creation, or update your shell environment.
 
 ## Contributing
 

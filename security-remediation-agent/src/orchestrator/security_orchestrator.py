@@ -123,46 +123,6 @@ class SecurityOrchestrator:
     def _log_plan(remediation_plan: RemediationPlan) -> None:
         for bundle in remediation_plan.remediation_plan_bundles:
             logger.info("Remediation bundle: %s--%s", bundle.ecosystem, bundle.groupName)
-            for package in bundle.packages:
-                if package.is_update:
-                    for recommendation in package.package_upgrade_recommendations:
-                        logger.info(
-                            "Additional update %s: current=%s, compatible=%s, verified=%s",
-                            recommendation.package, recommendation.from_version,
-                            package.compatible_version(recommendation.package) or "unavailable",
-                            package.verified_version(recommendation.package) or "unverified",
-                        )
-                    continue
-                logger.info(
-                    "%s dependency %s: vulnerabilities=%d, PR available=%s, vulnerable range=%s, current=%s, fixed=%s",
-                    "Transitive" if package.istransitive else "Direct", package.package,
-                    len(package.vulnerabilities), package.is_pull_available,
-                    package.vulnerability_version_range, package.current_version,
-                    package.vulnerability_fixed_version,
-                )
-                if package.istransitive:
-                    for occurrence in package.transitive_dependency_occurrences:
-                        logger.info(
-                            "Transitive occurrence %s@%s: manifest=%s, introducers=%s",
-                            occurrence.package, occurrence.version, occurrence.manifest_path,
-                            ", ".join(f"{parent.package}@{parent.version}" for parent in occurrence.introducers),
-                        )
-                    for recommendation in package.package_upgrade_recommendations:
-                        logger.info(
-                            "Parent upgrade %s: current=%s, minimum=%s, highest=%s, compatible=%s, verified=%s, "
-                            "verification notes=%s",
-                            recommendation.package, recommendation.from_version,
-                            recommendation.minimum_patched_version, recommendation.highest_stable_version,
-                            package.compatible_version(recommendation.package),
-                            package.verified_version(recommendation.package),
-                            "; ".join(
-                                f"{candidate.version} {candidate.verification_status}: "
-                                f"{SecurityOrchestrator._brief(candidate.verification_message)}"
-                                for candidate in recommendation.qualifying_upgrade_versions
-                                if candidate.verification_message
-                            ) or "none",
-                        )
-
     @staticmethod
     def _brief(message, limit: int = 300) -> str:
         """First line of a resolver message, capped so logs stay readable."""

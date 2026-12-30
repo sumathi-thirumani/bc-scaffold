@@ -8,10 +8,25 @@ import signal
 import subprocess
 import time
 from collections.abc import Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
+from tempfile import TemporaryDirectory
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
 VERIFICATION_COMMAND_TIMEOUT_SECONDS = 30 * 60
+_shared_mise_root = ContextVar("verification_mise_root", default=None)
+
+
+@contextmanager
+def shared_verification_tools():
+    """Share mise installations for one verification run, then remove them."""
+    with TemporaryDirectory(prefix="remediation-mise-") as directory:
+        token = _shared_mise_root.set(Path(directory))
+        try:
+            yield
+        finally:
+            _shared_mise_root.reset(token)
 
 
 def deadline_expired(environment) -> bool:
@@ -111,6 +126,9 @@ class EnvironmentManager:
         # Do not let package managers discover credentials in the agent's home.
         home = self.workspace / ".verification-home"
         home.mkdir(parents=True, exist_ok=True)
+        mise_root = _shared_mise_root.get()
+        mise_data = mise_root / "data" if mise_root else home / ".local" / "share" / "mise"
+        mise_cache = mise_root / "cache" if mise_root else home / ".cache" / "mise"
         self.env.update(
             HOME=str(home),
             USERPROFILE=str(home),
@@ -118,8 +136,8 @@ class EnvironmentManager:
             XDG_DATA_HOME=str(home / ".local" / "share"),
             XDG_CACHE_HOME=str(home / ".cache"),
             MISE_CONFIG_DIR=str(home / ".config" / "mise"),
-            MISE_DATA_DIR=str(home / ".local" / "share" / "mise"),
-            MISE_CACHE_DIR=str(home / ".cache" / "mise"),
+            MISE_DATA_DIR=str(mise_data),
+            MISE_CACHE_DIR=str(mise_cache),
         )
         self.env.update(MISE_NO_CONFIG="1", MISE_ACTIVATE_AGGRESSIVE="1")
         for key in ("VIRTUAL_ENV", "PYTHONHOME", "PYTHONPATH"):

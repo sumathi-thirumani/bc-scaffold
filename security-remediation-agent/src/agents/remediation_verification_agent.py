@@ -6,6 +6,7 @@ import time
 from ..engines.remediation_verification.adapters.candidate_selection import ordered_entries, rank_entries
 from ..engines.remediation_verification.runner.diagnostics import redact_diagnostic
 from ..engines.remediation_verification.runner.executor import VerificationExecutor, _unattempted, verification_budget
+from ..engines.remediation_verification.runner.environment_manager import shared_verification_tools
 from ..engines.remediation_verification.schemas.candidate_verification_result import VerificationOutcome, VerificationReason
 from ..engines.remediation_verification.schemas.verification_conflict import summarize
 from ..engines.remediation_verification.verification_engine_factory import VerificationEngineFactory
@@ -39,6 +40,10 @@ class RemediationVerificationAgent:
 
     async def verify(self, remediation_plan, repo, *, ref=None):
         """Verify each manifest and publish results onto the original plan."""
+        with shared_verification_tools():
+            return await self._verify(remediation_plan, repo, ref=ref)
+
+    async def _verify(self, remediation_plan, repo, *, ref=None):
         deadline = time.monotonic() + verification_budget()
         logger.info("verification agent invoked: bundles=%d", len(remediation_plan.remediation_plan_bundles))
         for bundle in remediation_plan.remediation_plan_bundles:

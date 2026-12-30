@@ -14,8 +14,8 @@ The manual run accepts:
 
 | Input | Purpose | Default |
 | --- | --- | --- |
-| `base_branch` | Branch from which to create remediation rollup branches; leave empty to use the repository's default branch. | Empty |
-| `ecosystem` | Ecosystem to process: `All`, `python`, `npm/yarn/pnpm` or `nuget`. | `All` |
+| `base_branch` | Branch from which to create remediation rollup branches; leave empty to use the repository's default branch. | `chore/security-remediation` |
+| `ecosystem` | Ecosystem to process: `All`, `python`, `npm/yarn/pnpm` or `dotnet`. | `All` |
 | `artifact_output` | Export the remediation plan and Renovate configuration as workflow artifacts. | `false` |
 | `dry_run` | Analyze without creating issues. | `true` |
 
@@ -25,13 +25,17 @@ The reviewer also discovers non-security updates. Updates in a security group fo
 
 ### LLM Integration
 
-| Input | Purpose | Default |
+The reusable workflow supports these independent options:
+
+| Input | Purpose | Reusable workflow default |
 | --- | --- | --- |
 | `llm_enabled` | Enable Ollama. | `false` |
 | `llm_grouping_enabled` | Use Ollama for grouping when no Renovate configuration exists. | `true` |
-| `llm_verification_suggestions_enabled` | Generate advice for failed or unverified upgrades. | `true` |
+| `llm_verification_suggestions_enabled` | Generate advice for failed or unverified upgrades. | `false` |
 
-The two feature options apply only when `llm_enabled` is true. Advice is informational and does not verify an upgrade. The referenced reusable workflow version must include these inputs.
+Both feature options apply only when `llm_enabled` is true. Advice is informational and does not verify an upgrade. The referenced reusable workflow version must include these inputs.
+
+The checked-in caller example exposes only `llm_grouping_enabled` (default `true`); it passes that value to both `llm_enabled` and `llm_grouping_enabled`, so its default enables LLM grouping. It hard-codes `llm_verification_suggestions_enabled` to `false`. To choose these independently or enable verification suggestions, edit the caller workflow and add the corresponding dispatch inputs and mappings.
 
 ### Runtime versions
 

@@ -287,3 +287,19 @@ def test_unverified_result_with_version_never_marks_candidate_verified():
         {"baseline": {"status": "passed"}, "candidate_results": [result]})
     assert not recommendation.qualifying_upgrade_versions[0].isVerified
     assert not triage.verified_versions.get("example")
+
+
+def test_verification_tool_storage_shared_and_cleaned(tmp_path, monkeypatch):
+    from src.engines.remediation_verification.runner.environment_manager import shared_verification_tools
+
+    monkeypatch.setattr(EnvironmentManager, "find_mise", staticmethod(lambda: "mise"))
+    with shared_verification_tools():
+        first = EnvironmentManager(["node@20.18.0"], tmp_path / "first")
+        second = EnvironmentManager(["node@20.18.0"], tmp_path / "second")
+        shared_data = Path(first.env["MISE_DATA_DIR"])
+        assert first.env["MISE_DATA_DIR"] == second.env["MISE_DATA_DIR"]
+        assert first.env["MISE_CACHE_DIR"] == second.env["MISE_CACHE_DIR"]
+        assert first.env["HOME"] != second.env["HOME"]
+        shared_data.mkdir()
+        (shared_data / "installed").write_text("tool")
+    assert not shared_data.exists()
