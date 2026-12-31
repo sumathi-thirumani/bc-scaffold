@@ -321,3 +321,50 @@ async def test_run_scoped_tools_survive_nested_scope_and_worker(tmp_path, monkey
             assert second.env["MISE_DATA_DIR"] == str(shared_data)
         assert (shared_data / "installed").exists()
     assert not shared_data.exists()
+
+
+@pytest.mark.asyncio
+async def test_shared_node_tools_scopes_node_for_triage_and_review(tmp_path, monkeypatch):
+    import os
+    from types import SimpleNamespace
+    from src.engines.remediation_verification.runner.environment_manager import shared_node_tools, shared_verification_tools
+    from src.utils.subprocess_env import minimal_subprocess_env
+
+    node_root = tmp_path / "node"
+    (node_root / "bin").mkdir(parents=True)
+    monkeypatch.setattr(EnvironmentManager, "find_mise", staticmethod(lambda: "mise"))
+    monkeypatch.setattr(EnvironmentManager, "provision", lambda self: None)
+    monkeypatch.setattr(EnvironmentManager, "_run", lambda self, args, timeout, **kwargs: SimpleNamespace(stdout=str(node_root)))
+    monkeypatch.setattr("src.engines.remediation_verification.runner.environment_manager.shutil.which", lambda name, path=None: "npm" if path == str(node_root / "bin") else None)
+    repo = {"runner_context": [{"ecosystem": "npm", "version_detected": "22.0.0"}]}
+    findings = SimpleNamespace(dependabot_alerts=[SimpleNamespace(ecosystem="npm")])
+    original_path = os.environ.get("PATH", "")
+    with shared_verification_tools():
+        async with shared_node_tools(repo, findings):
+            assert minimal_subprocess_env()["PATH"].split(os.pathsep)[0] == str(node_root / "bin")
+            assert os.environ.get("PATH", "") == original_path
+        assert minimal_subprocess_env().get("PATH", "") == original_path
+
+
+@pytest.mark.asyncio
+async def test_shared_node_tools_places_mise_yarn_before_host(tmp_path, monkeypatch):
+    import os
+    from types import SimpleNamespace
+    from src.engines.remediation_verification.runner.environment_manager import shared_node_tools, shared_verification_tools
+    from src.utils.subprocess_env import minimal_subprocess_env
+
+    node_bin = tmp_path / "node" / "bin"
+    yarn_bin = tmp_path / "yarn" / "bin"
+    node_bin.mkdir(parents=True)
+    yarn_bin.mkdir(parents=True)
+    installed = []
+    monkeypatch.setattr(EnvironmentManager, "find_mise", staticmethod(lambda: "mise"))
+    monkeypatch.setattr(EnvironmentManager, "provision", lambda self, **kwargs: installed.append(kwargs.get("additional_tools", ())))
+    monkeypatch.setattr(EnvironmentManager, "_run", lambda self, args, timeout, **kw: SimpleNamespace(stdout=str(tmp_path / ("yarn" if args[1].startswith("yarn@") else "node"))))
+    monkeypatch.setattr("src.engines.remediation_verification.runner.environment_manager.shutil.which", lambda name, path=None: name if (name == "npm" and path == str(node_bin)) or (name == "yarn" and path == str(yarn_bin)) else None)
+    repo = {"runner_context": [{"ecosystem": "npm", "version_detected": "22.0.0"}, {"ecosystem": "yarn", "version_detected": "1.22.22"}]}
+    findings = SimpleNamespace(dependabot_alerts=[SimpleNamespace(ecosystem="yarn")])
+    with shared_verification_tools():
+        async with shared_node_tools(repo, findings):
+            assert minimal_subprocess_env()["PATH"].split(os.pathsep)[:2] == [str(yarn_bin), str(node_bin)]
+    assert ["yarn@1.22.22"] in installed

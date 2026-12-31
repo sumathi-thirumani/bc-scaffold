@@ -12,7 +12,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from ....utils.subprocess_env import minimal_subprocess_env
+from ....utils.subprocess_env import find_tool, minimal_subprocess_env
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +45,7 @@ class NpmRelationshipVersionResolver:
             raise ValueError("package.json and package-lock.json content are required")
         self.lock_text = lock_text
         self.package_text = package_text
-        self.npm = npm_executable or shutil.which("npm") or shutil.which("npm.cmd")
+        self.npm = npm_executable or find_tool("npm") or find_tool("npm.cmd")
         if not self.npm:
             raise OSError("npm executable not found")
         self.timeout_seconds = timeout_seconds

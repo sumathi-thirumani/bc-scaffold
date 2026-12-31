@@ -61,15 +61,15 @@ The workflow records the dependency path and searches for parent upgrades whose 
 Requirements:
 
 - Python 3.10+ and [uv](https://docs.astral.sh/uv/).
-- [mise](https://mise.jdx.dev/getting-started.html) on `PATH` (or `MISE_EXECUTABLE`) for verification tool provisioning.
+- [mise](https://mise.jdx.dev/getting-started.html) on `PATH` (or `MISE_EXECUTABLE`) for run-scoped triage and verification tool provisioning.
 - A `GITHUB_TOKEN` with access to the repository's contents, pull requests, Dependabot alerts, and code-scanning alerts.
 - Only the tools for the target formats:
 
 | Ecosystem | Tools |
 | --- | --- |
-| npm / Yarn / pnpm | npm and `npx` for review; Yarn for relationships. Verification provisions Node through mise and uses Corepack for supported Yarn 4 and pnpm projects |
-| Python | Review: `pcu` or `uvx` (requirements), `uvx` (uv), `poetry-plugin-up` (Poetry). Verification provisions uv, or Python and Poetry for Poetry projects, through mise |
-| .NET | .NET SDK |
+| npm / Yarn / pnpm | With a selected runtime and a run-scoped mise environment, npm triage and review use mise-managed Node; Yarn relationship analysis also selects Yarn when detected. Verification provisions Node with mise and uses Corepack for supported Yarn 4 and pnpm projects. Host tools may be used when the run context is missing |
+| Python | pip triage uses the mise-selected Python when a runtime and run-scoped tool environment are available. Review still uses host tools: `pcu` or `uvx` (requirements), `uvx` (uv), and `poetry-plugin-up` (Poetry). Verification provisions uv, or Python and Poetry for Poetry projects, through mise |
+| .NET | NuGet triage and verification use the selected mise-managed .NET SDK when the run context is available; triage otherwise looks for `dotnet` on `PATH` |
 
 See [reviewer commands](AGENTS_AND_TOOLS.md#reviewers). Candidate collection and resolution may need registry access.
 
@@ -108,9 +108,13 @@ The reusable workflow also passes detected runtime versions and declared project
 | `SECURITY_REMEDIATION_PROJECT_DOTNET` / `SECURITY_REMEDIATION_PROJECT_DOTNET_DECLARED` | .NET SDK used and the project's declared .NET constraint. |
 | `SECURITY_REMEDIATION_PROJECT_YARN` / `SECURITY_REMEDIATION_PROJECT_YARN_DECLARED` | Yarn version used and the project's declared Yarn constraint. |
 
+The CLI creates a run-scoped temporary mise directory shared by supported triage and verification paths. Project snapshots and their homes remain separate and can be removed before the shared tools; the tool directory is removed when the run finishes. Provisioning is conditional on findings and selected versions. If the run-scoped context or version is unavailable, some triage paths still fall back to host tools. Yarn verification has its own provisioning path, so reuse of one Yarn installation throughout the run is not guaranteed. The workflow still sets up Node, the agent Python, and review dependencies separately.
+
 For local runs, these runtime variables can be set explicitly; corresponding `*_DECLARED` values are optional context. `SECURITY_REMEDIATION_VERIFICATION_TIMEOUT` limits the verification agent to 1800 seconds by default, and `SECURITY_REMEDIATION_MANIFEST_TIMEOUT` limits each manifest to 900 seconds by default. Both are configurable in seconds and cover preparation, provisioning, and resolution. A manifest is also bounded by the remaining agent budget. `LOG_LEVEL` controls logging and defaults to `WARNING`.
 
 For verification, set the project Node version for npm, Yarn, and pnpm; the project Python version for Poetry; and the project .NET version for NuGet. Yarn Classic also needs an exact Yarn 1.x version from the runtime context or `packageManager`; Yarn 4 needs an exact selected or declared Yarn 4 version. Python requirements and uv verification can use uv's default environment when a project Python version is not supplied.
+
+When Ollama is enabled, the agent and reusable workflow default to `qwen2.5:1.5b-instruct`. Set `OLLAMA_MODEL` for local runs; the reusable workflow downloads its configured model.
 
 CLI values override environment settings. Artifacts are written to the **current working directory**, so run from a directory where replacing `renovate.json5` and `remediation-plan.json` is intended. Stdout JSON is returned even when file output is disabled.
 

@@ -2,7 +2,7 @@
 
 Verification runs after review and grouping. The executor stages selected manifest and lockfile content in temporary workspaces, provisions tools with mise, checks the baseline, and then verifies candidate groups. The current runner is a host subprocess, not a filesystem sandbox: changing its working directory and home does not prevent a command from accessing the checkout or other host files by absolute path.
 
-[Architecture](../../../README.md#architecture) · [Agents and tools](../../../AGENTS_AND_TOOLS.md)
+[Architecture](../../../README.md#architecture) Â· [Agents and tools](../../../AGENTS_AND_TOOLS.md)
 
 ## Candidate selection
 
@@ -29,7 +29,7 @@ Unsupported inputs, baseline failures, and provisioning errors leave affected ca
 
 ## Runtime and baseline
 
-The workflow supplies detected runtime versions in the runner context. Adapters select the required mise tools: Node for npm and Yarn, Python and the Poetry version recorded in `poetry.lock` for Poetry, uv for other Python resolution, and .NET for NuGet. Yarn and pnpm can also use Corepack. mise and access to the relevant tool downloads and registries are required. Installed mise tools and their cache are shared across verification workspaces for one verification run and removed afterwards. Each workspace retains its own home and configuration.
+The workflow supplies detected runtime versions in the runner context. Adapters select the required mise tools: Node for npm and Yarn, Python and the Poetry version recorded in `poetry.lock` for Poetry, uv for other Python resolution, and .NET for NuGet. Yarn and pnpm can also use Corepack. mise and access to the relevant tool downloads and registries are required. Installed mise tools and their cache are shared across supported triage and verification workspaces for the CLI run and removed afterwards. Each workspace retains its own home and configuration. Yarn Classic verification installs its CLI separately in the verification workspace, and other Yarn paths use Corepack, so Yarn installations are not necessarily shared.
 
 The baseline checks the original staged inputs before any candidate group. A baseline failure stops candidate verification for that manifest and is recorded in the verification notes; it is not automatically repaired. Runtime provisioning and baseline failures are distinct from candidate dependency conflicts.
 

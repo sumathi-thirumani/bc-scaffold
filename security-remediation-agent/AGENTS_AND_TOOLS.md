@@ -167,5 +167,5 @@ Uses the NuGet registry APIs listed under recommendation resolvers; no reviewer 
 
 ## Verification engines
 
-After review and grouping, verification resolves proposed upgrades together per project using npm or Yarn installs, `uv pip compile`, `poetry update --dry-run`, or `dotnet restore`. Supported verification formats are narrower than relationship-resolution support. See [remediation verification](src/engines/remediation_verification/README.md) for commands, candidate rules, and limits.
+After review and grouping, verification resolves proposed upgrades together per project using npm, Yarn or pnpm, uv, `poetry lock`, or `dotnet restore`. Supported verification formats are narrower than relationship-resolution support. See [remediation verification](src/engines/remediation_verification/README.md) for commands, candidate rules, and limits.
 

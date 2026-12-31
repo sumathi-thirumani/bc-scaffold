@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
-from ....utils.subprocess_env import minimal_subprocess_env
+from ....utils.subprocess_env import find_tool, minimal_subprocess_env
 
 logger = logging.getLogger(__name__)
 
@@ -57,8 +57,8 @@ class YarnRelationshipVersionResolver:
         self.direct = self._direct_dependencies(package_text)
         self.yarn = (
             yarn_executable
-            or shutil.which("yarn")
-            or shutil.which("yarn.cmd")
+            or find_tool("yarn")
+            or find_tool("yarn.cmd")
         )
         if not self.yarn:
             raise OSError("yarn executable not found")

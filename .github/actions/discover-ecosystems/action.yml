@@ -90,7 +90,7 @@ runs:
           node_mode=file; node_file=.tool-versions
         fi
 
-        # .NET: select an exact SDK version without installing it.
+        # .NET: select an SDK version or release line without installing it.
         dotnet_mode=default; dotnet_file=''; dotnet_spec="$DEFAULT_DOTNET_VERSION"
         if manual "$DOTNET_VERSION"; then dotnet_mode=manual; dotnet_spec="$DOTNET_VERSION"
         elif [ -f global.json ]; then
@@ -222,7 +222,7 @@ runs:
         }
         check Python "$python_version" '^3\.[0-9]+(\.[0-9]+)?$' python
         check Node.js "$node_version" '^[0-9]+(\.[0-9]+){0,2}$' node
-        check ".NET SDK" "$dotnet_version" '^[0-9]+\.[0-9]+\.[0-9]+$' dotnet
+        check ".NET SDK" "$dotnet_version" '^[0-9]+\.[0-9]+(\.[0-9]+)?$' dotnet
         check Yarn "$yarn_version" '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' yarn
         {
           echo "python_version=$python_version"

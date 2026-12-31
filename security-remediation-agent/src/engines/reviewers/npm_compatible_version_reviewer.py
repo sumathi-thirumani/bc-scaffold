@@ -12,7 +12,7 @@ from pathlib import Path, PurePosixPath
 from ...models.remediation_plan import RemediationPlan
 from ...models.security_package_triage import PackageUpgradeRecommendation, SecurityPackageTriage
 from ...tools.ecosystem_manifest_tool import ManifestTool
-from ...utils.subprocess_env import minimal_subprocess_env
+from ...utils.subprocess_env import find_tool, minimal_subprocess_env
 from .update_triage import add_update_triage
 
 logger = logging.getLogger(__name__)
@@ -153,7 +153,7 @@ class NpmCompatibleVersionReviewer:
         package_text: str,
         package_names: set[str] | None = None,
     ) -> NpmCheckUpdatesResult:
-        npx = shutil.which("npx") or shutil.which("npx.cmd")
+        npx = find_tool("npx") or find_tool("npx.cmd")
         if npx is None:
             raise RuntimeError("npx is required for npm package review")
         with tempfile.TemporaryDirectory(prefix="npm_check_updates_") as tmp:
