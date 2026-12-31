@@ -165,7 +165,7 @@ class NuGetRelationshipVersionResolver:
                         if major < 7:
                             raise ValueError("dotnet JSON output requires SDK 7.0.200 or newer")
                         command = (["package", "list", "--project", project_path] if major >= 10
-                                   else ["list", project_path, "package"])
+                                   else ["list", str(project_file.resolve()), "package"])
                         command += ["--outdated", "--highest-minor", "--format", "json", "--output-version", "1"]
                         if major >= 10:
                             command.append("--no-restore")
