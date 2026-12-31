@@ -9,7 +9,7 @@ The default pipeline does not require an LLM. Results can vary with repository d
 ## Overall flow
 
 ```mermaid
-%%{init: {"themeVariables": {"fontSize": "20px"}, "flowchart": {"curve": "linear", "nodeSpacing": 16, "rankSpacing": 24}}}%%
+%%{init: {"themeVariables": {"fontSize": "20px"}, "flowchart": {"curve": "linear", "nodeSpacing": 80, "rankSpacing": 48}}}%%
 flowchart LR
     subgraph ORCH["SecurityOrchestrator: collect → triage → review → plan → verify → export"]
         direction LR
@@ -95,20 +95,41 @@ Solid arrows show execution order; dotted connectors attach agent responsibiliti
 
 ## Developer and agent responsibilities
 
-The agents automate analysis and planning:
-
-| Stage | Responsibility |
-| --- | --- |
-| Discover | Collect findings from supported security sources. |
-| Triage | Assess affected dependencies and trace their relationships. |
-| Plan | Identify upgrade candidates and prepare remediation recommendations. |
-| Verify | Check proposed upgrades through dependency resolution and report the outcome. |
-
 When there is work and the run is not a dry run, the workflow creates or updates remediation issues. These bring together vulnerability findings, recommendations and verification status, and applicable bot PRs. Unresolved findings and failed or unavailable verification still require attention; a recommendation is not necessarily a verified upgrade.
 
 ![Remediation issues bring findings, plans, and bot PRs together for developer review and action](docs/images/remediation-developer-interaction.png)
 
-Developers configure and run the workflow, review the findings, and assess recommended upgrades against application requirements, compatibility, impact, and business priorities. They decide whether to implement changes, review and merge applicable PRs, and investigate findings that need manual attention.
+### Designed Developer Interactions (Human-in-the-Loop)
+
+Developers interact with the solution primarily through generated remediation issues, which consolidate vulnerability findings, validated remediation plans and applicable bot PRs.
+
+Developers are responsible for:
+
+- Configuring and initiating remediation workflows.
+- Reviewing remediation issues and understanding the associated vulnerability findings.
+- Evaluating recommended upgrades against application-specific requirements.
+- Reviewing and merging mapped bot PRs where appropriate.
+- Deciding whether to implement recommended changes based on compatibility, application impact and business priorities.
+- Addressing findings that require manual investigation or intervention.
+
+Developers retain ownership of remediation decisions, code changes and approvals through their established development workflows.
+
+### Designed Agentic Interactions (Agent Responsibilities)
+
+Agents automate the analysis and planning activities required to support security vulnerability remediation.
+
+| Stage | Agent responsibilities |
+| --- | --- |
+| Discover | Collect and consolidate vulnerability findings from supported security sources. |
+| Triage | Assess findings, identify affected dependencies and establish dependency relationships. |
+| Plan | Identify compatible upgrade versions and formulate actionable remediation recommendations. |
+| Verify | Validate proposed upgrade versions through dependency resolution and compatibility checks. |
+
+The agents subsequently:
+
+- Generate structured remediation issues containing vulnerability findings and validated remediation plans.
+- Map relevant bot-generated PRs to applicable remediation recommendations.
+- Highlight compatibility conflicts, verification failures and unresolved findings requiring developer attention.
 
 **Design principle:** Agents reduce investigation effort; developers retain ownership of remediation decisions, code changes, and approvals. The agents do not independently apply or merge changes.
 
