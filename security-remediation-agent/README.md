@@ -114,7 +114,7 @@ For local runs, these runtime variables can be set explicitly; corresponding `*_
 
 For verification, set the project Node version for npm, Yarn, and pnpm; the project Python version for Poetry; and the project .NET version for NuGet. Yarn Classic also needs an exact Yarn 1.x version from the runtime context or `packageManager`; Yarn 4 needs an exact selected or declared Yarn 4 version. Python requirements and uv verification can use uv's default environment when a project Python version is not supplied.
 
-When Ollama is enabled, the agent and reusable workflow default to `qwen2.5:1.5b-instruct`. Set `OLLAMA_MODEL` for local runs; the reusable workflow downloads its configured model.
+When Ollama is enabled, the agent and reusable workflow default to `qwen3:4b-instruct`. Set `OLLAMA_MODEL` for local runs; the reusable workflow downloads its configured model.
 
 CLI values override environment settings. Artifacts are written to the **current working directory**, so run from a directory where replacing `renovate.json5` and `remediation-plan.json` is intended. Stdout JSON is returned even when file output is disabled.
 
