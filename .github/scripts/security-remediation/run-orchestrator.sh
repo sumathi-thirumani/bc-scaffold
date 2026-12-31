@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-python ./bc-scaffold/security-remediation-agent/main.py \
+python ./agentic-development/security-remediation-agent/main.py \
 	--owner "${GITHUB_REPOSITORY_OWNER}" \
 	--repo "${GITHUB_REPOSITORY#*/}" \
 	--ref "${BASE_BRANCH:?Resolved base branch is required}" \

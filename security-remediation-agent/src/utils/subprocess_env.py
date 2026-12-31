@@ -36,6 +36,11 @@ def find_tool(name: str) -> str | None:
     path = _tool_path.get()
     return shutil.which(name, path=path) if path is not None else shutil.which(name)
 
+
+def find_host_tool(name: str) -> str | None:
+    """Find a tool on the runner's own PATH, ignoring the project toolchain selection."""
+    return shutil.which(name)
+
 # Only what package managers need to run, reach a proxy and trust custom CAs.
 # Credentials such as GITHUB_TOKEN are deliberately excluded.
 _ALLOWED_ENV_VARS = frozenset(
@@ -63,11 +68,14 @@ _ALLOWED_ENV_VARS = frozenset(
 )
 
 
-def minimal_subprocess_env(extra: Mapping[str, str] | None = None) -> dict[str, str]:
-    """Return an allowlisted copy of the environment plus ``extra`` overrides."""
+def minimal_subprocess_env(extra: Mapping[str, str] | None = None, *, host_tools: bool = False) -> dict[str, str]:
+    """Return an allowlisted copy of the environment plus ``extra`` overrides.
+
+    ``host_tools`` keeps the runner's PATH instead of the selected project toolchain.
+    """
     allowed = {name.upper() for name in _ALLOWED_ENV_VARS}
     env = {key: value for key, value in os.environ.items() if key.upper() in allowed}
-    if _tool_path.get() is not None:
+    if _tool_path.get() is not None and not host_tools:
         env["PATH"] = _tool_path.get()
     env.update(extra or {})
     return env

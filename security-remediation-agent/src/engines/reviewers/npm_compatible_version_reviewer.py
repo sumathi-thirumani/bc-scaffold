@@ -12,7 +12,7 @@ from pathlib import Path, PurePosixPath
 from ...models.remediation_plan import RemediationPlan
 from ...models.security_package_triage import PackageUpgradeRecommendation, SecurityPackageTriage
 from ...tools.ecosystem_manifest_tool import ManifestTool
-from ...utils.subprocess_env import find_tool, minimal_subprocess_env
+from ...utils.subprocess_env import find_host_tool, minimal_subprocess_env
 from .update_triage import add_update_triage
 
 logger = logging.getLogger(__name__)
@@ -153,7 +153,9 @@ class NpmCompatibleVersionReviewer:
         package_text: str,
         package_names: set[str] | None = None,
     ) -> NpmCheckUpdatesResult:
-        npx = find_tool("npx") or find_tool("npx.cmd")
+        # npm-check-updates needs a modern Node; the project's (possibly legacy) Node is
+        # only communicated through --enginesNode.
+        npx = find_host_tool("npx") or find_host_tool("npx.cmd")
         if npx is None:
             raise RuntimeError("npx is required for npm package review")
         with tempfile.TemporaryDirectory(prefix="npm_check_updates_") as tmp:
@@ -180,7 +182,7 @@ class NpmCompatibleVersionReviewer:
                 encoding="utf-8",
                 errors="replace",
                 timeout=300,
-                env=minimal_subprocess_env({"NO_COLOR": "1"}),
+                env=minimal_subprocess_env({"NO_COLOR": "1"}, host_tools=True),
             )
             updated_package_text = package_path.read_text(encoding="utf-8")
             return NpmCheckUpdatesResult(

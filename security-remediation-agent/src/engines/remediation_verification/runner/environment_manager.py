@@ -87,7 +87,7 @@ async def shared_python_tools(repo, findings):
 
     alerts = getattr(findings, "dependabot_alerts", ()) or ()
     needs_python = any((getattr(alert, "ecosystem", "") or "").lower() in
-                       {"pip", "pypi", "python"} for alert in alerts)
+                       {"pip", "pypi", "python", "poetry", "uv"} for alert in alerts)
     version = EnvironmentManager.runtime_version(repo, "python") if needs_python else None
     if not version or _shared_mise_root.get() is None:
         yield
@@ -121,7 +121,7 @@ class EnvironmentManager:
         if len(versions) > 1:
             raise ValueError(f"Multiple discovered {ecosystem} runtime versions")
         version = next(iter(versions), None)
-        if version and not re.fullmatch(r"\d+(?:\.\d+){1,2}", version):
+        if version and not re.fullmatch(r"\d+(?:\.\d+){0,2}", version):
             raise ValueError(f"Invalid discovered {ecosystem} runtime version: {version}")
         return version
 

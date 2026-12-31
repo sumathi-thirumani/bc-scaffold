@@ -71,23 +71,56 @@ runs:
 
         # Python: manual, uv project, version file for setup-python, or the default
         # (requirements-only projects have no version declaration).
+        # Version files are searched at the root first, then in subdirectories (api/, web/, ...).
+        find_files() {
+          [ -f "./$1" ] && echo "./$1"
+          find . -mindepth 2 -maxdepth 3 \( -path ./agentic-development -o -name node_modules -o -name .git \) -prune \
+            -o -type f -name "$1" -print | sort
+          return 0
+        }
+        # First file named $1 for which the command in $2 succeeds.
+        first_matching() {
+          local f
+          while IFS= read -r f; do
+            if "${@:2}" "$f" >/dev/null 2>&1; then echo "${f#./}"; return 0; fi
+          done < <(find_files "$1")
+          return 0
+        }
+        any_file() { true; }
+        has_python_constraint() { grep -qsE '^[[:space:]]*requires-python[[:space:]]*=|^python[[:space:]]*=' "$1"; }
+        has_node_engine() { jq -e '(.engines.node // .volta.node) != null' "$1"; }
+        has_node_tool() { grep -qE '^(nodejs|node)[[:space:]]' "$1"; }
+
         python_mode=default; python_file=''
         if manual "$PYTHON_VERSION"; then python_mode=manual
         elif [ -f uv.lock ] || grep -qs '^\[tool\.uv' pyproject.toml; then python_mode=uv
-        elif [ -f .python-version ]; then python_mode=file; python_file=.python-version
-        elif grep -qsE '^[[:space:]]*requires-python[[:space:]]*=|^python[[:space:]]*=' pyproject.toml; then
-          python_mode=file; python_file=pyproject.toml
+        elif f=$(first_matching .python-version any_file) && [ -n "$f" ]; then python_mode=file; python_file="$f"
+        elif f=$(first_matching pyproject.toml has_python_constraint) && [ -n "$f" ]; then python_mode=file; python_file="$f"
         fi
 
-        # Node.js: manual version, else a version file for setup-node, else the default.
+        # Node.js: manual version, else a version file, else the default. The project's
+        # Node is only recorded here; mise provisions it, so the runner's own Node stays
+        # untouched for the workflow's scripts.
         node_mode=default; node_file=''; node_spec="$DEFAULT_NODE_VERSION"
-        if manual "$NODE_VERSION"; then node_mode=manual; node_spec="$NODE_VERSION"
-        elif [ -f .nvmrc ]; then node_mode=file; node_file=.nvmrc
-        elif [ -f .node-version ]; then node_mode=file; node_file=.node-version
-        elif [ -f package.json ] && jq -e '(.engines.node // .volta.node) != null' package.json >/dev/null 2>&1; then
-          node_mode=file; node_file=package.json
-        elif [ -f .tool-versions ] && grep -qE '^(nodejs|node)[[:space:]]' .tool-versions; then
-          node_mode=file; node_file=.tool-versions
+        if manual "$NODE_VERSION"; then node_mode=manual; node_spec="${NODE_VERSION#v}"
+        elif f=$(first_matching .nvmrc any_file) && [ -n "$f" ]; then node_mode=file; node_file="$f"
+        elif f=$(first_matching .node-version any_file) && [ -n "$f" ]; then node_mode=file; node_file="$f"
+        elif f=$(first_matching package.json has_node_engine) && [ -n "$f" ]; then node_mode=file; node_file="$f"
+        elif f=$(first_matching .tool-versions has_node_tool) && [ -n "$f" ]; then node_mode=file; node_file="$f"
+        fi
+        if [ "$node_mode" = file ]; then
+          case "${node_file##*/}" in
+            package.json) raw=$(jq -r '.engines.node // .volta.node // empty' "$node_file") ;;
+            .tool-versions) raw=$(awk '$1=="nodejs"||$1=="node"{print $2; exit}' "$node_file") ;;
+            *) raw=$(head -n1 "$node_file") ;;
+          esac
+          # A constraint such as "12.x" or ">=12 <13" resolves to its first version (12).
+          if spec=$(printf '%s' "$raw" | grep -oE '[0-9]+(\.[0-9]+){0,2}' | head -n1) && [ -n "$spec" ]; then
+            node_spec="$spec"
+          else
+            echo "::warning::Could not derive a Node.js version from $node_file ('$raw'); using $DEFAULT_NODE_VERSION."
+            node_mode=default
+          fi
         fi
 
         # .NET: select an SDK version or release line without installing it.
@@ -122,20 +155,6 @@ runs:
         python-version-file: ${{ steps.plan.outputs.python_file }}
         update-environment: false
 
-    - name: Set up Node.js from version file
-      if: ${{ steps.plan.outputs.node_mode == 'file' }}
-      uses: actions/setup-node@v4
-      with:
-        node-version-file: ${{ steps.plan.outputs.node_file }}
-
-    - name: Set up Node.js from version
-      if: ${{ steps.plan.outputs.node_mode != 'file' }}
-      uses: actions/setup-node@v4
-      with:
-        node-version: ${{ steps.plan.outputs.node_spec }}
-
-
-
     - name: Resolve and validate runtime versions
       id: resolve
       shell: bash
@@ -143,11 +162,13 @@ runs:
         PYTHON_VERSION: ${{ inputs.python_version }}
         YARN_VERSION: ${{ inputs.yarn_version }}
         NODE_MODE: ${{ steps.plan.outputs.node_mode }}
+        NODE_SPEC: ${{ steps.plan.outputs.node_spec }}
         PYTHON_MODE: ${{ steps.plan.outputs.python_mode }}
         PYTHON_FILE_VERSION: ${{ steps.setup-python.outputs.python-version }}
         DOTNET_MODE: ${{ steps.plan.outputs.dotnet_mode }}
         DOTNET_SPEC: ${{ steps.plan.outputs.dotnet_spec }}
         NODE_FILE: ${{ steps.plan.outputs.node_file }}
+        PYTHON_FILE: ${{ steps.plan.outputs.python_file }}
         DOTNET_FILE: ${{ steps.plan.outputs.dotnet_file }}
         DEFAULT_PYTHON_VERSION: '3.12'
         DEFAULT_YARN_VERSION: '1.22.22'
@@ -171,8 +192,8 @@ runs:
             if [ -n "$PYTHON_FILE_VERSION" ]; then python_version="$PYTHON_FILE_VERSION"; status[python]=Detected; fi ;;
         esac
 
-        # Node.js was installed by setup-node; .NET is provisioned by mise on demand.
-        node_version=$(node --version 2>/dev/null | sed 's/^v//' || true)
+        # Node.js and .NET are provisioned by mise on demand; the runner's Node is not changed.
+        node_version="$NODE_SPEC"
         dotnet_version="$DOTNET_SPEC"
         status[node]=$(mode_status "$NODE_MODE")
         status[dotnet]=$(mode_status "$DOTNET_MODE")
@@ -193,14 +214,16 @@ runs:
 
         # What the project itself declares (constraint or pin), independent of the version used.
         python_declared=''
-        if [ -f .python-version ]; then python_declared=$(head -n1 .python-version | tr -d '[:space:]')
-        elif [ -f pyproject.toml ]; then
-          python_declared=$(sed -nE 's/^[[:space:]]*(requires-python|python)[[:space:]]*=[[:space:]]*"([^"]+)".*/\2/p' pyproject.toml | head -n1)
-        fi
+        PYTHON_FILE="${PYTHON_FILE:-}"
+        case "${PYTHON_FILE##*/}" in
+          .python-version) python_declared=$(head -n1 "$PYTHON_FILE" | tr -d '[:space:]') ;;
+          pyproject.toml)
+            python_declared=$(sed -nE 's/^[[:space:]]*(requires-python|python)[[:space:]]*=[[:space:]]*"([^"]+)".*/\2/p' "$PYTHON_FILE" | head -n1) ;;
+        esac
         node_declared=''
-        case "$NODE_FILE" in
-          package.json) node_declared=$(jq -r '.engines.node // .volta.node // empty' package.json) ;;
-          .tool-versions) node_declared=$(awk '$1=="nodejs"||$1=="node"{print $2; exit}' .tool-versions) ;;
+        case "${NODE_FILE##*/}" in
+          package.json) node_declared=$(jq -r '.engines.node // .volta.node // empty' "$NODE_FILE") ;;
+          .tool-versions) node_declared=$(awk '$1=="nodejs"||$1=="node"{print $2; exit}' "$NODE_FILE") ;;
           '') ;;
           *) node_declared=$(head -n1 "$NODE_FILE" | tr -d '[:space:]') ;;
         esac
