@@ -303,3 +303,21 @@ def test_verification_tool_storage_shared_and_cleaned(tmp_path, monkeypatch):
         shared_data.mkdir()
         (shared_data / "installed").write_text("tool")
     assert not shared_data.exists()
+
+
+@pytest.mark.asyncio
+async def test_run_scoped_tools_survive_nested_scope_and_worker(tmp_path, monkeypatch):
+    import asyncio
+    from src.engines.remediation_verification.runner.environment_manager import shared_verification_tools
+
+    monkeypatch.setattr(EnvironmentManager, "find_mise", staticmethod(lambda: "mise"))
+    with shared_verification_tools():
+        first = EnvironmentManager(["node@20.18.0"], tmp_path / "triage")
+        shared_data = Path(first.env["MISE_DATA_DIR"])
+        shared_data.mkdir()
+        (shared_data / "installed").write_text("tool")
+        with shared_verification_tools():
+            second = await asyncio.to_thread(EnvironmentManager, ["node@20.18.0"], tmp_path / "verification")
+            assert second.env["MISE_DATA_DIR"] == str(shared_data)
+        assert (shared_data / "installed").exists()
+    assert not shared_data.exists()

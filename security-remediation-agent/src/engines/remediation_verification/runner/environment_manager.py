@@ -20,7 +20,10 @@ _shared_mise_root = ContextVar("verification_mise_root", default=None)
 
 @contextmanager
 def shared_verification_tools():
-    """Share mise installations for one verification run, then remove them."""
+    """Share mise installations within a run, then remove them."""
+    if _shared_mise_root.get() is not None:
+        yield
+        return
     with TemporaryDirectory(prefix="remediation-mise-") as directory:
         token = _shared_mise_root.set(Path(directory))
         try:

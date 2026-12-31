@@ -33,7 +33,7 @@ outputs:
     description: Resolved .NET SDK version.
     value: ${{ steps.resolve.outputs.dotnet_version }}
   dotnet_target_framework:
-    description: Target framework of the first .NET project found (empty when none).
+    description: Empty; target framework is evaluated during NuGet resolution.
     value: ${{ steps.resolve.outputs.dotnet_target_framework }}
   yarn_version:
     description: Resolved Yarn version.
@@ -90,10 +90,15 @@ runs:
           node_mode=file; node_file=.tool-versions
         fi
 
-        # .NET: manual version, else global.json for setup-dotnet, else the default.
+        # .NET: select an exact SDK version without installing it.
         dotnet_mode=default; dotnet_file=''; dotnet_spec="$DEFAULT_DOTNET_VERSION"
         if manual "$DOTNET_VERSION"; then dotnet_mode=manual; dotnet_spec="$DOTNET_VERSION"
-        elif [ -f global.json ]; then dotnet_mode=file; dotnet_file=global.json
+        elif [ -f global.json ]; then
+          dotnet_mode=file; dotnet_file=global.json
+          if ! dotnet_spec=$(jq -er '.sdk.version | select(type == "string" and length > 0)' "$dotnet_file"); then
+            echo "::error::global.json must contain a valid sdk.version."
+            exit 1
+          fi
         fi
 
         {
@@ -129,17 +134,7 @@ runs:
       with:
         node-version: ${{ steps.plan.outputs.node_spec }}
 
-    - name: Set up .NET SDK from global.json
-      if: ${{ steps.plan.outputs.dotnet_mode == 'file' }}
-      uses: actions/setup-dotnet@v4
-      with:
-        global-json-file: ${{ steps.plan.outputs.dotnet_file }}
 
-    - name: Set up .NET SDK from version
-      if: ${{ steps.plan.outputs.dotnet_mode != 'file' }}
-      uses: actions/setup-dotnet@v4
-      with:
-        dotnet-version: ${{ steps.plan.outputs.dotnet_spec }}
 
     - name: Resolve and validate runtime versions
       id: resolve
@@ -151,6 +146,7 @@ runs:
         PYTHON_MODE: ${{ steps.plan.outputs.python_mode }}
         PYTHON_FILE_VERSION: ${{ steps.setup-python.outputs.python-version }}
         DOTNET_MODE: ${{ steps.plan.outputs.dotnet_mode }}
+        DOTNET_SPEC: ${{ steps.plan.outputs.dotnet_spec }}
         NODE_FILE: ${{ steps.plan.outputs.node_file }}
         DOTNET_FILE: ${{ steps.plan.outputs.dotnet_file }}
         DEFAULT_PYTHON_VERSION: '3.12'
@@ -175,22 +171,14 @@ runs:
             if [ -n "$PYTHON_FILE_VERSION" ]; then python_version="$PYTHON_FILE_VERSION"; status[python]=Detected; fi ;;
         esac
 
-        # Node.js and .NET were installed by the setup actions; read what is active.
+        # Node.js was installed by setup-node; .NET is provisioned by mise on demand.
         node_version=$(node --version 2>/dev/null | sed 's/^v//' || true)
-        dotnet_version=$(dotnet --version 2>/dev/null || true)
+        dotnet_version="$DOTNET_SPEC"
         status[node]=$(mode_status "$NODE_MODE")
         status[dotnet]=$(mode_status "$DOTNET_MODE")
 
-        # .NET target framework from the first project found.
+        # Target framework evaluation requires an SDK and is deferred to verification.
         dotnet_tfm=''
-        if [ -n "$dotnet_version" ]; then
-          proj=$(find . \( -path ./bc-scaffold -o -path '*/node_modules' -o -path ./.git \) -prune -o \
-            -type f \( -name '*.csproj' -o -name '*.fsproj' -o -name '*.vbproj' \) -print -quit)
-          if [ -n "$proj" ]; then
-            dotnet_tfm=$(dotnet msbuild "$proj" -getProperty:TargetFramework -getProperty:TargetFrameworks 2>/dev/null \
-              | jq -r '.Properties | (.TargetFrameworks // "") as $m | if .TargetFramework != "" then .TargetFramework else $m end' 2>/dev/null || true)
-          fi
-        fi
 
         # Yarn: Corepack when package.json pins packageManager to yarn.
         yarn_version="$DEFAULT_YARN_VERSION"; status[yarn]=Default
@@ -234,7 +222,7 @@ runs:
         }
         check Python "$python_version" '^3\.[0-9]+(\.[0-9]+)?$' python
         check Node.js "$node_version" '^[0-9]+(\.[0-9]+){0,2}$' node
-        check ".NET SDK" "$dotnet_version" '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' dotnet
+        check ".NET SDK" "$dotnet_version" '^[0-9]+\.[0-9]+\.[0-9]+$' dotnet
         check Yarn "$yarn_version" '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' yarn
         {
           echo "python_version=$python_version"

@@ -296,3 +296,11 @@ def test_net_framework_aliases_match_their_target_names(monkeypatch):
     assert by_framework["net48"]["is_root"] is False
     assert [node["package"] for node in by_framework["net48"]["paths"][0]] == ["Old.App", "Shared"]
     assert by_framework["net8.0"]["is_root"] is True
+
+
+@pytest.mark.asyncio
+async def test_nuget_factory_uses_selected_dotnet_executable():
+    factory = RelationshipResolverFactory()
+    factory.dotnet_executable = "/shared/mise/dotnet"
+    resolver = await factory.create("nuget", project_files={"app.csproj": "<Project />"})
+    assert resolver.dotnet == "/shared/mise/dotnet"

@@ -9,7 +9,7 @@ class OllamaContextConfig:
     model: str | None = None
     
     DEFAULT_TIMEOUT: ClassVar[int] = 600
-    DEFAULT_MODEL_NAME: ClassVar[str] = "qwen3:4b-instruct"
+    DEFAULT_MODEL_NAME: ClassVar[str] = "qwen2.5:1.5b-instruct"
     DEFAULT_CONTEXT_LENGTH: ClassVar[int] = 16_384
     MAX_CONTEXT_LENGTH: ClassVar[int] = 32_768
 

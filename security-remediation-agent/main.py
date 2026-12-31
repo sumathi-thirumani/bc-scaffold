@@ -21,6 +21,7 @@ from src.models.security_remediation_cache import SecurityRemediationCache
 from src.models.security_remediation_context import runner_context_from_environment
 from src.orchestrator.security_orchestrator import SecurityOrchestrator
 from src.tools.ecosystem_manifest_tool import ManifestTool
+from src.engines.remediation_verification.runner.environment_manager import shared_verification_tools
 
 
 def to_jsonable(value: Any) -> Any:
@@ -139,7 +140,8 @@ async def async_main() -> None:
     )
 
     try:
-        result = await orchestrator.run(repo)
+        with shared_verification_tools():
+            result = await orchestrator.run(repo)
     finally:
         await manifest_tool.aclose()
     print(json.dumps(to_jsonable(result), indent=2, sort_keys=True))
