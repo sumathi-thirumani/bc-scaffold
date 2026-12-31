@@ -16,5 +16,8 @@ jobs:
 
       - name: Run ShellCheck
         run: |
+          # Check the main bc-scaffold script
+          shellcheck --severity=warning --shell=bash bc-scaffold
           
+          # Check any .sh files if they exist
           find . -type f -name "*.sh" -exec shellcheck --severity=warning --shell=bash {} +

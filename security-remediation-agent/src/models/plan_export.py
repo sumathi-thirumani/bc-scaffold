@@ -137,7 +137,7 @@ def _package(triage) -> ExportPackage:
         scanning_alerts=triage.scanning_alerts,
         is_pull_available=triage.is_pull_available,
         pull_request_metadata=triage.pull_request_metadata,
-        notes=triage.notes,
+        notes=triage.combined_notes,
         declared_constraint=triage.declared_constraint,
         suggested_constraint=triage.suggested_constraint,
         latest_versions=triage.latest_versions,

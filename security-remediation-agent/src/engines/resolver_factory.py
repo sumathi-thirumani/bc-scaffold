@@ -33,9 +33,6 @@ RelationshipResolver: TypeAlias = (
 class RelationshipResolverFactory:
     """Create a dependency relationship resolver for an ecosystem."""
 
-    def __init__(self):
-        self.dotnet_executable = None
-
     async def create(
         self,
         ecosystem: str,
@@ -87,6 +84,5 @@ class RelationshipResolverFactory:
             return NuGetRelationshipVersionResolver(
                 project_files,
                 support_files=support_files,
-                dotnet_executable=self.dotnet_executable,
             )
         raise ValueError(f"Unsupported relationship resolver ecosystem: {ecosystem}")

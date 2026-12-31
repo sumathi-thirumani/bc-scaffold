@@ -296,34 +296,3 @@ def test_net_framework_aliases_match_their_target_names(monkeypatch):
     assert by_framework["net48"]["is_root"] is False
     assert [node["package"] for node in by_framework["net48"]["paths"][0]] == ["Old.App", "Shared"]
     assert by_framework["net8.0"]["is_root"] is True
-
-
-@pytest.mark.asyncio
-async def test_nuget_factory_uses_selected_dotnet_executable():
-    factory = RelationshipResolverFactory()
-    factory.dotnet_executable = "/shared/mise/dotnet"
-    resolver = await factory.create("nuget", project_files={"app.csproj": "<Project />"})
-    assert resolver.dotnet == "/shared/mise/dotnet"
-
-
-def test_dotnet8_outdated_list_uses_absolute_project_path(monkeypatch):
-    project = "webapi/CopilotChatWebApi.csproj"
-    resolver = nuget_relationship_version_resolver.NuGetRelationshipVersionResolver(
-        {project: "<Project />"}, dotnet_executable="dotnet")
-    resolver.collect_outdated = True
-    calls = []
-
-    def run(root, args):
-        calls.append((root, args))
-        if args == ["--version"]:
-            return "8.0.100"
-        assert args[0] == "list"
-        assert Path(args[1]).is_absolute()
-        assert Path(args[1]) == root / project
-        return '{"projects": []}'
-
-    monkeypatch.setattr(resolver, "_run", run)
-    monkeypatch.setattr(resolver, "_restore_assets", lambda root, path: _assets({}, {}))
-    resolver._restore_projects([project])
-    assert resolver.outdated_reports[project] == {"projects": []}
-    assert len(calls) == 2

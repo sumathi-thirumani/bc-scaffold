@@ -263,7 +263,7 @@ class NpmMetadataClient:
             expansions = 0
             if safe(parent, raw, manifest, frozenset())[0]:
                 candidates.append(raw)
-        logger.info(
+        logger.debug(
             "npm recommendation traversal: parent=%s child=%s releases=%d expansions=%d candidates=%d elapsed=%.3fs",
             parent, child, examined, total_expansions, len(candidates), time.monotonic() - started,
         )

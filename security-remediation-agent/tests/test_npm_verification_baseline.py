@@ -25,7 +25,7 @@ def test_agent_records_shared_baseline_note_once():
     entries = [(SimpleNamespace(severity="high"), triage, recommendation)] * 2
     RemediationVerificationAgent._publish(
         entries, {"baseline": {"status": "failed", "stderr": "existing conflict"}})
-    assert triage.notes.count("existing conflict") == 1
+    assert triage.combined_notes.count("existing conflict") == 1
 
 
 def test_shared_baseline_note_is_available_on_each_package():
@@ -35,8 +35,8 @@ def test_shared_baseline_note_is_available_on_each_package():
                for triage in (first, second)]
     RemediationVerificationAgent._publish(
         entries, {"baseline": {"status": "timeout", "stderr": "baseline timed out"}})
-    assert "baseline timed out" in first.notes
-    assert "baseline timed out" in second.notes
+    assert "baseline timed out" in first.combined_notes
+    assert "baseline timed out" in second.combined_notes
 
 
 def test_npm_aliases_use_same_adapter():

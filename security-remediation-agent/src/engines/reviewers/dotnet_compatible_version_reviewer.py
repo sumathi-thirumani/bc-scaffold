@@ -2,17 +2,17 @@
 import logging
 
 from packaging.version import InvalidVersion, Version
+from ...models.ecosystems import NUGET_ECOSYSTEMS
 from ...models.remediation_plan import RemediationPlan
 from ...tools.ecosystem_manifest_tool import ManifestTool
 from .update_triage import add_update_triage
-from ..remediation_verification.runner.environment_manager import EnvironmentManager
+from ..runtime_discovery import discovered_runtime_version
 from ..resolvers.recommendation_resolver.dotnet_recommendation_resolver import (
     DotNetRecommendationResolver,
     NuGetResolutionError,
 )
 
 logger = logging.getLogger(__name__)
-NUGET_ECOSYSTEMS = frozenset({"nuget", "dotnet"})
 
 
 class DotNetCompatibleVersionReviewer:
@@ -61,7 +61,7 @@ class DotNetCompatibleVersionReviewer:
                 }
                 reports = getattr(self.manifest_tool, "nuget_outdated_reports", {})
                 report = reports.get((owner.lower(), repository.lower(), ref, project_path))
-                discovered_sdk = EnvironmentManager.runtime_version(repo, "dotnet")
+                discovered_sdk = discovered_runtime_version(repo, "dotnet")
                 if report is not None and discovered_sdk:
                     # Cached reports do not record their SDK; do not attribute them
                     # to the discovered runtime. Registry review requires no SDK.

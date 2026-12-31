@@ -13,7 +13,7 @@ from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
 from ...models.remediation_plan import RemediationPlan
-from ...utils.subprocess_env import minimal_subprocess_env, selected_python_executable
+from ...utils.subprocess_env import minimal_subprocess_env
 from .update_triage import add_update_triage
 
 try:
@@ -23,7 +23,7 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
-PYTHON_ECOSYSTEMS = frozenset({"pip", "pypi", "python", "poetry", "uv"})
+from ...models.ecosystems import PYTHON_ECOSYSTEMS
 
 
 class PythonCompatibleVersionReviewer:
@@ -212,25 +212,13 @@ class PythonCompatibleVersionReviewer:
         original = cls._poetry_versions(tomllib.loads(text), packages)
         with tempfile.TemporaryDirectory(prefix="poetry_up_review_") as tmp:
             Path(tmp, "pyproject.toml").write_text(text, encoding="utf-8")
-            env = minimal_subprocess_env({"NO_COLOR": "1", "POETRY_VIRTUALENVS_IN_PROJECT": "true"})
-            project_python = selected_python_executable()
-            if project_python:
-                selection = subprocess.run(
-                    [executable, "env", "use", project_python],
-                    cwd=tmp, capture_output=True, text=True, encoding="utf-8",
-                    errors="replace", timeout=300, env=env,
-                )
-                if selection.returncode:
-                    detail = (selection.stderr or selection.stdout or "").strip()[:500]
-                    raise RuntimeError(f"poetry env use exited with code {selection.returncode}"
-                                       + (f": {detail}" if detail else "; no diagnostic output"))
             command = [executable, "up", "--dry-run", "--no-ansi", "--no-interaction",
                        *(["--", *sorted(packages)] if packages is not None else [])]
             result = subprocess.run(
                 command,
                 cwd=tmp, capture_output=True, text=True, encoding="utf-8",
                 errors="replace", timeout=300,
-                env=env,
+                env=minimal_subprocess_env({"NO_COLOR": "1"}),
                 )
         if result.returncode:
             diagnostic = (result.stderr or result.stdout or "").strip()[:500]

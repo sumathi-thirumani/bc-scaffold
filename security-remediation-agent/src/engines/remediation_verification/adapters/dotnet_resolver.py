@@ -9,7 +9,7 @@ from packaging.version import InvalidVersion, Version
 
 from ..verification_engine import ResolutionConflict, UnsupportedVerification, run
 
-DOTNET_ECOSYSTEMS = frozenset({"nuget"})
+from ....models.ecosystems import NUGET_ECOSYSTEMS as DOTNET_ECOSYSTEMS
 PROJECT_SUFFIXES = frozenset({".csproj", ".fsproj", ".vbproj"})
 # Downgrades and constraint violations are warnings by default; they mean the pins do not form a valid graph.
 STRICT_WARNINGS = "-p:WarningsAsErrors=NU1605%3BNU1608"

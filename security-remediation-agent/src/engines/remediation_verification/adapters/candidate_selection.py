@@ -9,9 +9,9 @@ from semantic_version import Version as SemVersion
 from ..schemas.ranked_package import RankedPackage, VerificationBundle
 
 SEVERITY_ORDER = {"critical": 4, "high": 3, "medium": 2, "moderate": 2, "low": 1}
-NODE_ECOSYSTEMS = {"npm", "npm_and_yarn", "yarn", "pnpm"}
-PYTHON_ECOSYSTEMS = {"pip", "pypi", "python", "poetry", "uv"}
-DOTNET_ECOSYSTEMS = {"nuget", "dotnet"}
+from ....models.ecosystems import (
+    NPM_ECOSYSTEMS as NODE_ECOSYSTEMS, NUGET_ECOSYSTEMS as DOTNET_ECOSYSTEMS, PYTHON_ECOSYSTEMS,
+)
 logger = logging.getLogger(__name__)
 
 

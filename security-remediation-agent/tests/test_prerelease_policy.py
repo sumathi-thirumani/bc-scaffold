@@ -7,7 +7,7 @@ from src.engines.remediation_verification.adapters.resolver_verification_engine 
 from src.engines.remediation_verification.schemas.ranked_package import RankedPackage, VerificationBundle
 from src.models.plan_export import export_plan
 from src.models.remediation_plan import RemediationPlan, RemediationPackageBundle
-from src.models.security_package_triage import PackageUpgradeRecommendation, SecurityPackageTriage
+from src.models.security_package_triage import PackageUpgradeRecommendation, SecurityPackageTriage, VerificationState
 
 
 def test_prerelease_current_version_does_not_abort_project_review():
@@ -35,7 +35,7 @@ def test_prerelease_fallback_flows_through_verification_and_rules_automatically(
     assert engine.verify([bundle], object(), [])[0].verified_version == "1.1.0-beta"
     triage = SecurityPackageTriage(package="Child", ecosystem="nuget", istransitive=True,
         manifest_path="project.csproj", vulnerability_version_range="<2", vulnerability_fixed_version="2",
-        package_upgrade_recommendations=[rec], verified_versions={"Parent": "1.1.0-beta"})
+        package_upgrade_recommendations=[rec], verification=VerificationState(verified_versions={"Parent": "1.1.0-beta"}))
     plan = RemediationPlan([RemediationPackageBundle("nuget", "group", "high", [triage])])
     [target] = UpgradeTargetBuilder.build([triage])
     assert target["prerelease_fallback"]

@@ -26,10 +26,9 @@ NUGET_LOCKFILES = frozenset({"packages.lock.json"})
 LOCKFILE_NAMES = NPM_LOCKFILES | NUGET_LOCKFILES | {"Pipfile.lock", "poetry.lock", "uv.lock"}
 NUGET_DECLARATION_SUFFIXES = frozenset({".csproj", ".fsproj", ".vbproj", ".props", ".targets"})
 PYTHON_MANIFEST_NAMES = frozenset({"Pipfile", "pyproject.toml"})
-NPM_ECOSYSTEMS = frozenset({"npm", "npm_and_yarn", "yarn", "pnpm"})
-PIP_ECOSYSTEMS = frozenset({"pip", "pypi", "python", "uv"})
-POETRY_ECOSYSTEMS = frozenset({"poetry"})
-NUGET_ECOSYSTEMS = frozenset({"nuget", "dotnet"})
+from ..models.ecosystems import (
+    NPM_ECOSYSTEMS, NUGET_ECOSYSTEMS, PIP_ECOSYSTEMS, POETRY_ECOSYSTEMS,
+)
 RENOVATE_CONFIG_PATHS = (
     "renovate.json5", ".github/renovate.json5", "renovate.json", ".github/renovate.json",
     ".renovaterc", ".renovaterc.json", ".gitlab/renovate.json", ".gitlab/renovate.json5",
@@ -258,13 +257,16 @@ class ManifestTool:
             if refresh:
                 cache.discard(key)
             elif cache.has(key):
-                return cache.get(key)
+                text = cache.get(key)
+                logger.debug("Cached repository file with key %r", key)
+                return text
             if self._offline:
                 logger.debug("Cache miss for %s in %s/%s@%s (offline)", path, owner, repo, ref)
                 return None
             text, cacheable = await self._fetch(owner, repo, path, ref)
             if cacheable:
                 cache.set(key, text)
+                logger.debug("Cached repository file with key %r", key)
             return text
 
     async def repository_tree(self, owner: str, repo: str, ref: str | None = None) -> list[dict[str, str]]:

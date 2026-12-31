@@ -1,7 +1,5 @@
 import logging
-from contextlib import AsyncExitStack
 
-from ..engines.remediation_verification.runner.environment_manager import shared_node_tools, shared_python_tools
 from ..agents.remediation_artifact_agent import RemediationArtifactAgent
 from ..agents.remediation_verification_agent import RemediationVerificationAgent
 from ..agents.artifact_collector_agent import ArtifactCollectorAgent
@@ -101,16 +99,13 @@ class SecurityOrchestrator:
             await self._report(empty_plan, repo, artifacts.ref)
             return empty_plan
 
-        async with AsyncExitStack() as tools:
-            await tools.enter_async_context(shared_node_tools(repo, findings))
-            await tools.enter_async_context(shared_python_tools(repo, findings))
-            triage_items = await self._triage(
-                repo, findings, remediation_context, artifacts
-            )
+        triage_items = await self._triage(
+            repo, findings, remediation_context, artifacts
+        )
 
-            logger.info("Triaged %d package(s) for %s", len(triage_items), repo)
+        logger.info("Triaged %d package(s) for %s", len(triage_items), repo)
 
-            triage_items = await self._review_triage(triage_items, remediation_context, repo, artifacts.ref)
+        triage_items = await self._review_triage(triage_items, remediation_context, repo, artifacts.ref)
         remediation_plan = await self._plan(triage_items, remediation_context, repo, artifacts.ref)
         if self.verification_enabled:
             remediation_plan = await self._verify(remediation_plan, repo, artifacts.ref)

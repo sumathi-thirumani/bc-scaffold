@@ -121,6 +121,14 @@ class PackageUpgradeRecommendation:
         )
 
 @dataclass
+class VerificationState:
+    """Verification outcome for one triage item, kept apart from triage evidence."""
+    verified_versions: dict[str, str | None] = field(default_factory=dict)
+    comparisons: dict[str, list[dict]] = field(default_factory=dict)
+    notes: list[str] = field(default_factory=list)
+
+
+@dataclass
 class SecurityPackageTriage:
     #Source: Vulnerability alert
     """Keep findings and remediation evidence for one ecosystem, package and manifest.
@@ -150,8 +158,8 @@ class SecurityPackageTriage:
     compatible_versions: dict[str, str] = field(default_factory=dict)
     # Latest published stable registry releases, independent of remediation status.
     latest_versions: dict[str, str] = field(default_factory=dict)
-    verified_versions: dict[str, str | None] = field(default_factory=dict)
-    verification_comparisons: dict[str, list[dict]] = field(default_factory=dict)
+    # Written only by the verification stage; triage and review never touch it.
+    verification: VerificationState = field(default_factory=VerificationState)
 
     #pulls - remediation & update consolidation
     is_pull_available: bool = False
@@ -168,5 +176,18 @@ class SecurityPackageTriage:
         recommendation = next((r for r in self.package_upgrade_recommendations if r.package == package), None)
         return recommendation.default_compatible_version if recommendation else ""
 
+    @property
+    def verified_versions(self) -> dict[str, str | None]:
+        return self.verification.verified_versions
+
+    @property
+    def verification_comparisons(self) -> dict[str, list[dict]]:
+        return self.verification.comparisons
+
+    @property
+    def combined_notes(self) -> str:
+        """Triage notes followed by verification notes, for reporting only."""
+        return "\n".join(part for part in (self.notes, *self.verification.notes) if part)
+
     def verified_version(self, package: str) -> str | None:
-        return self.verified_versions.get(package)
+        return self.verification.verified_versions.get(package)

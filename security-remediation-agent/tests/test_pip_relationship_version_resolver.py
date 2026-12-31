@@ -260,23 +260,3 @@ def test_direct_current_version_survives_vulnerability_filtering():
     }]}, "api/requirements.txt", vulnerable_range="<1.3.1", fixed_version="1.3.1")
     assert item.current_version == "1.3.1"
     assert item.transitive_dependency_occurrences == []
-
-
-def test_selected_python_report_controls_markers(monkeypatch):
-    from packaging.markers import default_environment
-    from src.utils.subprocess_env import use_python_executable
-    calls = []
-    report = _report()
-    report["environment"] = {**default_environment(), "python_version": "3.8", "python_full_version": "3.8.18"}
-
-    def run(command, **kwargs):
-        calls.append(command)
-        Path(command[command.index("--report") + 1]).write_text(json.dumps(report), encoding="utf-8")
-        return subprocess.CompletedProcess(command, 0, "", "")
-
-    monkeypatch.setattr("src.engines.resolvers.relationship_version_resolvers.pip_relationship_version_resolver.subprocess.run", run)
-    with use_python_executable("/managed/python"):
-        resolver = PipRelationshipVersionResolver("app==1.0.0")
-        result = resolver.resolve("vulnerable")
-    assert calls[0][0] == "/managed/python"
-    assert result["occurrences"][0]["paths"] == []

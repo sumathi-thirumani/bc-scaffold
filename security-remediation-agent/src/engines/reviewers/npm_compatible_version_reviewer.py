@@ -12,13 +12,13 @@ from pathlib import Path, PurePosixPath
 from ...models.remediation_plan import RemediationPlan
 from ...models.security_package_triage import PackageUpgradeRecommendation, SecurityPackageTriage
 from ...tools.ecosystem_manifest_tool import ManifestTool
-from ...utils.subprocess_env import find_host_tool, minimal_subprocess_env
+from ...utils.subprocess_env import minimal_subprocess_env
 from .update_triage import add_update_triage
 
 logger = logging.getLogger(__name__)
 MAX_LOGGED_OUTPUT_CHARS = 2000
 
-NPM_ECOSYSTEMS = frozenset({"npm", "npm_and_yarn", "yarn", "pnpm"})
+from ...models.ecosystems import NPM_ECOSYSTEMS
 #NCU_REJECTED_PACKAGES = frozenset({"bootstrap", "typescript"})   # Packages that npm-check-updates should ignore
 NCU_REJECTED_PACKAGES = frozenset({})   # Packages that npm-check-updates should ignore
 # Accepts only a single version with an optional ^, ~, >= or = prefix. Anything else
@@ -153,9 +153,7 @@ class NpmCompatibleVersionReviewer:
         package_text: str,
         package_names: set[str] | None = None,
     ) -> NpmCheckUpdatesResult:
-        # npm-check-updates needs a modern Node; the project's (possibly legacy) Node is
-        # only communicated through --enginesNode.
-        npx = find_host_tool("npx") or find_host_tool("npx.cmd")
+        npx = shutil.which("npx") or shutil.which("npx.cmd")
         if npx is None:
             raise RuntimeError("npx is required for npm package review")
         with tempfile.TemporaryDirectory(prefix="npm_check_updates_") as tmp:
@@ -182,7 +180,7 @@ class NpmCompatibleVersionReviewer:
                 encoding="utf-8",
                 errors="replace",
                 timeout=300,
-                env=minimal_subprocess_env({"NO_COLOR": "1"}, host_tools=True),
+                env=minimal_subprocess_env({"NO_COLOR": "1"}),
             )
             updated_package_text = package_path.read_text(encoding="utf-8")
             return NpmCheckUpdatesResult(

@@ -10,6 +10,7 @@ from ..engines.remediation_verification.runner.environment_manager import shared
 from ..engines.remediation_verification.schemas.candidate_verification_result import VerificationOutcome, VerificationReason
 from ..engines.remediation_verification.schemas.verification_conflict import summarize
 from ..engines.remediation_verification.verification_engine_factory import VerificationEngineFactory
+from ..models.security_package_triage import VerificationState
 from ..tools.ecosystem_manifest_tool import ManifestTool
 
 logger = logging.getLogger(__name__)
@@ -48,8 +49,9 @@ class RemediationVerificationAgent:
         logger.info("verification agent invoked: bundles=%d", len(remediation_plan.remediation_plan_bundles))
         for bundle in remediation_plan.remediation_plan_bundles:
             for triage in bundle.packages:
+                triage.verification = VerificationState()
                 for recommendation in triage.package_upgrade_recommendations:
-                    triage.verified_versions[recommendation.package] = None
+                    triage.verification.verified_versions[recommendation.package] = None
                     for candidate in recommendation.qualifying_upgrade_versions:
                         candidate.isVerified = False
                         candidate.verification_status = candidate.verification_message = None
@@ -98,17 +100,17 @@ class RemediationVerificationAgent:
             note = output.get("verification_note")
             if note:
                 note = redact_diagnostic(note)
-                if note not in triage.notes:
-                    triage.notes = f"{triage.notes}\n{note}".strip()
+                if note not in triage.verification.notes:
+                    triage.verification.notes.append(note)
             result = candidate_results.get(number)
             if result is not None and result.verification_result == VerificationOutcome.VERIFIED:
-                triage.verified_versions[recommendation.package] = result.verified_version
+                triage.verification.verified_versions[recommendation.package] = result.verified_version
             message = group_error or (result.verification_notes if result else output.get("candidate_verification_note"))
             if message:
                 message = redact_diagnostic(message)
                 note = message if shared_baseline_failure else f"Verification for {recommendation.package}: {message}"
-                if note not in triage.notes:
-                    triage.notes = f"{triage.notes}\n{note}".strip()
+                if note not in triage.verification.notes:
+                    triage.verification.notes.append(note)
             if result is not None:
                 for candidate in recommendation.qualifying_upgrade_versions:
                     conflict = next((item for item in result.conflicts

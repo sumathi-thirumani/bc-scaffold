@@ -15,6 +15,7 @@ import pytest
 from src.agents.remediation_verification_agent import RemediationVerificationAgent
 from src.engines.remediation_verification.adapters.candidate_selection import rank_entries
 from src.engines.remediation_verification.runner.baseline_verifier import BaselineVerifier
+from src.models.security_package_triage import VerificationState
 from src.engines.remediation_verification.runner.environment_manager import EnvironmentManager
 from src.engines.remediation_verification.runner.executor import (
     VerificationExecutor, _manifest_budget, verification_budget,
@@ -145,6 +146,26 @@ def test_deadline_includes_preparation(monkeypatch, limit):
     assert output["candidate_results"][0].verification_result == VerificationOutcome.NOT_ATTEMPTED
 
 
+def test_sandbox_command_wraps_every_tool_invocation(monkeypatch, tmp_path):
+    monkeypatch.setattr(EnvironmentManager, "find_mise", staticmethod(lambda: "mise"))
+    monkeypatch.setenv("SECURITY_REMEDIATION_SANDBOX_COMMAND", "jail --bind {workspace}")
+    environment = EnvironmentManager(["node@20.18.0"], tmp_path)
+    seen = []
+
+    class Done:
+        def __init__(self, command, **kwargs):
+            seen.append(command)
+            self.returncode = 0
+
+        def communicate(self, timeout=None):
+            return "", ""
+
+    monkeypatch.setattr("src.engines.remediation_verification.runner.environment_manager.subprocess.Popen", Done)
+    environment.execute(["node", "-v"])
+    assert seen[0][:3] == ["jail", "--bind", str(tmp_path.resolve())]
+    assert seen[0][3:5] == ["mise", "exec"]
+
+
 @pytest.mark.skipif(sys.platform != "linux", reason="checks Linux process states")
 def test_timed_out_command_terminates_process_group(monkeypatch, tmp_path):
     monkeypatch.setattr(EnvironmentManager, "find_mise", staticmethod(lambda: sys.executable))
@@ -186,13 +207,14 @@ def test_duplicate_package_uses_only_common_qualifying_versions():
 
 def test_baseline_notes_do_not_expose_registry_credentials():
     group = SimpleNamespace(severity="high")
-    triage = SimpleNamespace(severity="high", notes="", manifest_path="package.json", verified_versions={})
+    triage = SimpleNamespace(severity="high", notes="", manifest_path="package.json", verification=VerificationState())
     recommendation = SimpleNamespace(package="example", qualifying_upgrade_versions=[])
     RemediationVerificationAgent._publish(
         [(group, triage, recommendation)],
         {"baseline": {"status": "failed", "stderr": "https://user:secret@example.org/registry"}},
     )
-    assert "secret" not in triage.notes
+    notes = "\n".join(triage.verification.notes)
+    assert notes and "secret" not in notes
 
 
 def test_agent_uses_runner_deadline_and_does_not_verify_conflicting_npm_set(monkeypatch):
@@ -303,68 +325,3 @@ def test_verification_tool_storage_shared_and_cleaned(tmp_path, monkeypatch):
         shared_data.mkdir()
         (shared_data / "installed").write_text("tool")
     assert not shared_data.exists()
-
-
-@pytest.mark.asyncio
-async def test_run_scoped_tools_survive_nested_scope_and_worker(tmp_path, monkeypatch):
-    import asyncio
-    from src.engines.remediation_verification.runner.environment_manager import shared_verification_tools
-
-    monkeypatch.setattr(EnvironmentManager, "find_mise", staticmethod(lambda: "mise"))
-    with shared_verification_tools():
-        first = EnvironmentManager(["node@20.18.0"], tmp_path / "triage")
-        shared_data = Path(first.env["MISE_DATA_DIR"])
-        shared_data.mkdir()
-        (shared_data / "installed").write_text("tool")
-        with shared_verification_tools():
-            second = await asyncio.to_thread(EnvironmentManager, ["node@20.18.0"], tmp_path / "verification")
-            assert second.env["MISE_DATA_DIR"] == str(shared_data)
-        assert (shared_data / "installed").exists()
-    assert not shared_data.exists()
-
-
-@pytest.mark.asyncio
-async def test_shared_node_tools_scopes_node_for_triage_and_review(tmp_path, monkeypatch):
-    import os
-    from types import SimpleNamespace
-    from src.engines.remediation_verification.runner.environment_manager import shared_node_tools, shared_verification_tools
-    from src.utils.subprocess_env import minimal_subprocess_env
-
-    node_root = tmp_path / "node"
-    (node_root / "bin").mkdir(parents=True)
-    monkeypatch.setattr(EnvironmentManager, "find_mise", staticmethod(lambda: "mise"))
-    monkeypatch.setattr(EnvironmentManager, "provision", lambda self: None)
-    monkeypatch.setattr(EnvironmentManager, "_run", lambda self, args, timeout, **kwargs: SimpleNamespace(stdout=str(node_root)))
-    monkeypatch.setattr("src.engines.remediation_verification.runner.environment_manager.shutil.which", lambda name, path=None: "npm" if path == str(node_root / "bin") else None)
-    repo = {"runner_context": [{"ecosystem": "npm", "version_detected": "22.0.0"}]}
-    findings = SimpleNamespace(dependabot_alerts=[SimpleNamespace(ecosystem="npm")])
-    original_path = os.environ.get("PATH", "")
-    with shared_verification_tools():
-        async with shared_node_tools(repo, findings):
-            assert minimal_subprocess_env()["PATH"].split(os.pathsep)[0] == str(node_root / "bin")
-            assert os.environ.get("PATH", "") == original_path
-        assert minimal_subprocess_env().get("PATH", "") == original_path
-
-
-@pytest.mark.asyncio
-async def test_shared_node_tools_places_mise_yarn_before_host(tmp_path, monkeypatch):
-    import os
-    from types import SimpleNamespace
-    from src.engines.remediation_verification.runner.environment_manager import shared_node_tools, shared_verification_tools
-    from src.utils.subprocess_env import minimal_subprocess_env
-
-    node_bin = tmp_path / "node" / "bin"
-    yarn_bin = tmp_path / "yarn" / "bin"
-    node_bin.mkdir(parents=True)
-    yarn_bin.mkdir(parents=True)
-    installed = []
-    monkeypatch.setattr(EnvironmentManager, "find_mise", staticmethod(lambda: "mise"))
-    monkeypatch.setattr(EnvironmentManager, "provision", lambda self, **kwargs: installed.append(kwargs.get("additional_tools", ())))
-    monkeypatch.setattr(EnvironmentManager, "_run", lambda self, args, timeout, **kw: SimpleNamespace(stdout=str(tmp_path / ("yarn" if args[1].startswith("yarn@") else "node"))))
-    monkeypatch.setattr("src.engines.remediation_verification.runner.environment_manager.shutil.which", lambda name, path=None: name if (name == "npm" and path == str(node_bin)) or (name == "yarn" and path == str(yarn_bin)) else None)
-    repo = {"runner_context": [{"ecosystem": "npm", "version_detected": "22.0.0"}, {"ecosystem": "yarn", "version_detected": "1.22.22"}]}
-    findings = SimpleNamespace(dependabot_alerts=[SimpleNamespace(ecosystem="yarn")])
-    with shared_verification_tools():
-        async with shared_node_tools(repo, findings):
-            assert minimal_subprocess_env()["PATH"].split(os.pathsep)[:2] == [str(yarn_bin), str(node_bin)]
-    assert ["yarn@1.22.22"] in installed

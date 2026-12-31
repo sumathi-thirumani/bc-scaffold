@@ -19,7 +19,7 @@ from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
-from ....utils.subprocess_env import minimal_subprocess_env, selected_python_executable
+from ....utils.subprocess_env import minimal_subprocess_env
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +84,6 @@ class PipRelationshipVersionResolver:
         self._packages: dict[Node, _Package] = {}
         self._by_name: dict[str, list[Node]] = defaultdict(list)
         self._parents: dict[Node, set[Node]] = defaultdict(set)
-        self._marker_environment = default_environment()
         self._loaded = False
 
     def prefetch(self, names: Iterable[str]) -> None:
@@ -122,7 +121,7 @@ class PipRelationshipVersionResolver:
             report_path = directory / "report.json"
             # Dry-run resolves metadata into the report without installing packages.
             command = [
-                selected_python_executable() or sys.executable,
+                sys.executable,
                 "-m",
                 "pip",
                 "install",
@@ -164,12 +163,6 @@ class PipRelationshipVersionResolver:
 
     def _load_report(self, report: dict) -> None:
         """Index report packages and parse valid Requires-Dist dependency declarations."""
-        report_environment = report.get("environment")
-        if selected_python_executable() and (not isinstance(report_environment, dict)
-                or not all(key in report_environment for key in self._marker_environment)):
-            raise ValueError("pip report is missing the selected interpreter marker environment")
-        if isinstance(report_environment, dict):
-            self._marker_environment = {**self._marker_environment, **report_environment}
         source_names = set(self._direct_extras()) if self.source_path else None
         for item in report["install"]:
             metadata = item.get("metadata") if isinstance(item, dict) else None
@@ -241,7 +234,7 @@ class PipRelationshipVersionResolver:
                     requirement = Requirement(clean.split(" --hash=", 1)[0].strip())
                 except ValueError:
                     continue
-                if requirement.marker and not requirement.marker.evaluate(self._marker_environment):
+                if requirement.marker and not requirement.marker.evaluate():
                     continue
                 extras[canonicalize_name(requirement.name)].update(requirement.extras)
 
@@ -257,7 +250,7 @@ class PipRelationshipVersionResolver:
             if package.requested:
                 active_extras[node].update(direct_extras.get(node[0], set()))
 
-        environment = self._marker_environment
+        environment = default_environment()
         changed = True
         while changed:
             changed = False

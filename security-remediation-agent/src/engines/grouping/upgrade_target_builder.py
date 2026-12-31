@@ -56,7 +56,7 @@ class UpgradeTargetBuilder:
                     group["entries"].append(entry)
                 group["affected_packages"].add(package.package)
                 group["is_update"] = group["is_update"] or package.is_update
-                for note in package.notes.splitlines():
+                for note in package.combined_notes.splitlines():
                     if ("used --legacy-peer-deps; peer compatibility was not checked" in note
                             or "peer dependency warnings do not fail verification" in note) and note not in group["notes"]:
                         group["notes"].append(note)
@@ -83,7 +83,7 @@ class UpgradeTargetBuilder:
                         failures = [f"{versions[0]}: {message}" if len(versions) == 1
                                     else f"{versions[0]} to {versions[-1]}: {message}"
                                     for message, versions in by_message.items()]
-                        for note in failures or ([package.notes] if package.notes else []):
+                        for note in failures or ([package.combined_notes] if package.combined_notes else []):
                             if note not in group["notes"]:
                                 group["notes"].append(note)
 

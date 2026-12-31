@@ -15,7 +15,7 @@ from poetry.core.constraints.version import parse_constraint
 
 from ..verification_engine import UnsupportedVerification, run
 
-PYTHON_ECOSYSTEMS = frozenset({"pip", "pypi", "python", "poetry", "uv"})
+from ....models.ecosystems import PYTHON_ECOSYSTEMS
 
 
 class PythonResolver:

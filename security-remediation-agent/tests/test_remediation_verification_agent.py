@@ -9,7 +9,7 @@ from src.engines.remediation_verification.schemas.candidate_verification_result 
     CandidateVerificationResult, VerificationOutcome, VerificationReason,
 )
 from src.models.remediation_plan import RemediationPlan, RemediationPackageBundle
-from src.models.security_package_triage import PackageUpgradeRecommendation, SecurityPackageTriage
+from src.models.security_package_triage import PackageUpgradeRecommendation, SecurityPackageTriage, VerificationState
 from src.models.security_remediation_context import WorkflowRunnerContext
 
 
@@ -23,7 +23,7 @@ def entry(package, path="package.json", ecosystem="npm"):
     triage = SecurityPackageTriage(
         package=package, ecosystem=ecosystem, manifest_path=path,
         vulnerability_version_range="", vulnerability_fixed_version="",
-        package_upgrade_recommendations=[recommendation], verified_versions={package: "stale"})
+        package_upgrade_recommendations=[recommendation], verification=VerificationState(verified_versions={package: "stale"}))
     return recommendation, triage
 
 
@@ -58,7 +58,7 @@ def test_agent_dispatches_one_manifest_and_publishes_only_verified_results():
     assert triage.verified_versions == {"a": "2.0.0", "b": None}
     assert first.qualifying_upgrade_versions[0].isVerified
     assert second.qualifying_upgrade_versions[0].verification_status == "FAILED"
-    assert "resolution failed" in triage.notes
+    assert "resolution failed" in triage.combined_notes
 
 
 def test_default_agent_uses_environment_managed_executor():
@@ -79,7 +79,7 @@ def test_manifest_fetch_failure_isolated_from_other_manifests():
     asyncio.run(agent.verify(make_plan(bad, good), {"owner": "o", "name": "r"}))
     assert bad.verified_versions["a"] is None
     assert not bad_rec.qualifying_upgrade_versions[0].isVerified
-    assert "GitHub 502" in bad.notes
+    assert "GitHub 502" in bad.combined_notes
     assert good.verified_versions["b"] == "2.0.0"
     assert good_rec.qualifying_upgrade_versions[0].isVerified
 
@@ -126,4 +126,4 @@ def test_agent_deadline_skips_remaining_manifests_and_keeps_completed_results(mo
     assert first_triage.verified_versions["a"] == "2.0.0"
     assert not second.qualifying_upgrade_versions[0].isVerified
     assert second_triage.verified_versions["b"] is None
-    assert "timed out before this manifest" in second_triage.notes
+    assert "timed out before this manifest" in second_triage.combined_notes

@@ -28,7 +28,7 @@ async def test_cached_repository_file_key_is_logged(caplog):
     )
     tool = ManifestTool(token="token", client=client)
 
-    with caplog.at_level(logging.INFO, logger="src.tools.ecosystem_manifest_tool"):
+    with caplog.at_level(logging.DEBUG, logger="src.tools.ecosystem_manifest_tool"):
         await tool.get("Owner", "Repo", "package.json", "snapshot")
 
     expected_key = "Cached repository file with key ('owner', 'repo', 'snapshot', 'package.json')"
