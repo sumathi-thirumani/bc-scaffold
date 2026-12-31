@@ -74,7 +74,7 @@ runs:
         # Version files are searched at the root first, then in subdirectories (api/, web/, ...).
         find_files() {
           [ -f "./$1" ] && echo "./$1"
-          find . -mindepth 2 -maxdepth 3 \( -path ./agentic-development -o -name node_modules -o -name .git \) -prune \
+          find . -mindepth 2 -maxdepth 3 \( -path ./bc-scaffold -o -name node_modules -o -name .git \) -prune \
             -o -type f -name "$1" -print | sort
           return 0
         }
